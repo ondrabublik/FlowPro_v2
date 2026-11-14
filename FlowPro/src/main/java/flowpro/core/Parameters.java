@@ -61,6 +61,8 @@ public class Parameters implements Serializable {
     public String preconditioner;
     public String elementOrdering; // numbering of the degrees of freedom
     public double iterativeSolverTol;
+    public int gmresKrylovDim;   // dimension of the Krylov subspace of GMRES (restart length)
+    public int gmresRestarts;    // maximal number of GMRES restarts
 
     // single time / dual time
     public String spatialMethod;
@@ -272,6 +274,8 @@ public class Parameters implements Serializable {
             } else {
                 iterativeSolverTol = 1e-2;
             }
+            gmresKrylovDim = has("gmresKrylovDim") ? props.getInt("gmresKrylovDim") : 30;
+            gmresRestarts = has("gmresRestarts") ? props.getInt("gmresRestarts") : 5;
 
             if (parallelMode) {
                 if (has("parallelSolverType")) {

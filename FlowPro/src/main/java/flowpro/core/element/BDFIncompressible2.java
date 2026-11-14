@@ -79,6 +79,9 @@ public class BDFIncompressible2 extends Implicit {
         a1[0] = beta*c[0];
         a2[0] = beta*c[1];
         a3[0] = beta*c[2];
+
+        // moving mesh: mass matrix from the discrete geometric conservation law
+        applyGCL(c[0], c[1], c[2]);
     }
 
     @Override

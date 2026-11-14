@@ -103,6 +103,8 @@ public final class ParameterRegistry {
                 + "rcm = reverse Cuthill-McKee, none = order of the elements",
                 names(ElementOrdering.Type.values()));
         add("iterativeSolverTol", Type.DOUBLE, "1e-2", "solver", "relative tolerance of the iterative linear solver");
+        add("gmresKrylovDim", Type.INT, "30", "solver", "dimension of the Krylov subspace of GMRES (number of iterations before a restart)");
+        add("gmresRestarts", Type.INT, "5", "solver", "maximal number of restarts of GMRES");
 
         // stabilisation
         add("dampTol", Type.DOUBLE, "", "stabilisation", "shock sensor tolerance for the artificial viscosity, "
