@@ -392,8 +392,6 @@ public class SpalartAllmaras extends Aerodynamics {
         W[0] = limiteRho(W[0]);
         double rho = W[0];
 
-        double lam = -2. / 3; // Stokesuv vztah
-
         double[] velocity = new double[dim];
         for (int d = 0; d < dim; ++d) {
             velocity[d] = W[d + 1] / rho;
@@ -406,48 +404,67 @@ public class SpalartAllmaras extends Aerodynamics {
             }
         }
 
-        // stress tensor calculation
-        double[] stress = new double[dim * dim];
-        double trace = .0;
-        for (int d = 0; d < dim; ++d) {
-            trace += velocityJac[dim * d + d];
-            for (int f = 0; f < dim; ++f) {
-                stress[dim * d + f] = velocityJac[dim * d + f] + velocityJac[dim * f + d];
-            }
-        }
-        for (int d = 0; d < dim; ++d) {
-            stress[dim * d + d] += lam * trace;
-        }
-        double Smag = matrixMagnitude(stress) / 2;
-
+        // vt = nu~ * Re (solver units, mu = 1), chi = nu~/nu = rho * vt
         double vt = max(0, W[dim + 2] / rho);
-        double vtDerMag = 0;
+        double vtDerMag = 0;    // |grad vt|^2
+        double rhoDerVtDer = 0; // grad rho . grad vt
         for (int d = 0; d < dim; ++d) {
-            double vtDer = 1 / rho * (dW[d * nEqs + dim + 2] - dW[d * nEqs] * vt);
+            double rhoDer = dW[d * nEqs];
+            double vtDer = 1 / rho * (dW[d * nEqs + dim + 2] - rhoDer * vt);
             vtDerMag += vtDer * vtDer;
-        }
-
-        // turbulence limit
-        if (vt < 0) {
-            vt = 0;
+            rhoDerVtDer += rhoDer * vtDer;
         }
 
         double D = elem.currentWallDistance;
-        double xi = rho*vt; // vt/v 
-        double ft2 = 0;//ct3*Math.exp(-ct4*xi*xi);
+        double xi = rho * vt; // chi = nu~/nu
+        double ft2 = 0;
         double fv1 = xi * xi * xi / (xi * xi * xi + cv1 * cv1 * cv1);
         double fv2 = 1 - xi / (1 + xi * fv1);
         double Om = rotationMagnitude(velocityJac);
-        //double S = Om + C_prod * Math.min(0, Smag - Om) + 1 / Re * vt / (ka * ka * D * D) * fv2;
-        double S = Om + 1 / Re * vt / (ka * ka * D * D) * fv2;
-        double rt = Math.min(vt / (Re * S * ka * ka * D * D), 10);
+        double S = modifiedVorticity(Om, 1 / Re * vt / (ka * ka * D * D) * fv2);
+        double rt = S > 1e-12 ? Math.min(vt / (Re * S * ka * ka * D * D), 10) : 10;
 
         double g = rt + cw2 * (Math.pow(rt, 6.0) - rt);
         double fw = g * Math.pow((1 + Math.pow(cw3, 6.0)) / (Math.pow(g, 6.0) + Math.pow(cw3, 6.0)), 1.0 / 6);
 
+        double gamma = productionFactor(rho, Om, D, xi, fv1);
+
+        // compressible SA (NASA TMR) multiplied by Re:
+        // P = gamma cb1 (1-ft2) rho S~ vt
+        // D = (cw1 fw - cb1/ka^2 ft2) rho (vt/d)^2 / Re
+        // + cb2/sigma rho |grad vt|^2 / Re - 1/sigma (1/rho + vt) grad rho . grad vt / Re
         double[] source = new double[nEqs];
-        source[dim + 2] = limitDestruction(1 / Re * rho * cb2 * vtDerMag + cb1 * (1 - ft2) * rho * S * vt - 1 / Re * (cw1 * fw - cb1 / (ka * ka) * ft2) / rho * (rho * vt / D) * (rho * vt / D));
+        source[dim + 2] = limitDestruction(gamma * cb1 * (1 - ft2) * rho * S * vt
+                - 1 / Re * (cw1 * fw - cb1 / (ka * ka) * ft2) * rho * (vt / D) * (vt / D)
+                + 1 / (Re * sigma) * (cb2 * rho * vtDerMag - (1 / rho + vt) * rhoDerVtDer));
         return source;
+    }
+
+    /**
+     * Modified vorticity S~ = Omega + Sbar with the limiter of Allmaras et al.
+     * (2012), which keeps S~ positive when fv2 < 0 makes Sbar negative.
+     */
+    protected double modifiedVorticity(double Om, double Sbar) {
+        final double cv2 = 0.7;
+        final double cv3 = 0.9;
+        if (Sbar >= -cv2 * Om) {
+            return Om + Sbar;
+        }
+        return Om + Om * (cv2 * cv2 * Om + cv3 * Sbar) / ((cv3 - 2 * cv2) * Om - Sbar);
+    }
+
+    /**
+     * Multiplier of the production term; 1 for the fully turbulent model,
+     * transition models override it (intermittency).
+     *
+     * @param rho density
+     * @param Om vorticity magnitude (solver units)
+     * @param D wall distance
+     * @param chi nu~/nu
+     * @param fv1 damping function, nu_t/nu = chi * fv1
+     */
+    protected double productionFactor(double rho, double Om, double D, double chi, double fv1) {
+        return 1;
     }
 
     @Override

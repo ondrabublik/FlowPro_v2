@@ -30,7 +30,7 @@ Prt = 0.9
 C_prod = 2
 
 continueComputation = false
-steps = 3000
+steps = 4000
 residuum = 1e-6
 saveRate = 200
 
