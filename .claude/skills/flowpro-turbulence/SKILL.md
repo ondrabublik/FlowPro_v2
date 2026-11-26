@@ -1,6 +1,6 @@
 ---
 name: flowpro-turbulence
-description: Turbulent flow in FlowPro (RANS and URANS) – Spalart–Allmaras and k-ω SST models for compressible flow, Spalart–Allmaras for incompressible flow, near-wall mesh (y+), wall distance, turbulent inlet conditions, steady and unsteady computations, laminar-turbulent transition (SA-BCM), verification on a turbulent flat plate (skin friction coefficient) and on the T3A bypass transition plate. Use for high Reynolds number flows – airfoils, flat plates, channels, wakes.
+description: Turbulent flow in FlowPro (RANS and URANS) – Spalart–Allmaras and k-ω (SST-2003, Wilcox 2006) models for compressible and incompressible flow, near-wall mesh (y+), wall distance, turbulent inlet conditions, steady and unsteady computations, laminar-turbulent transition (SA-BCM), verification on a turbulent flat plate (skin friction coefficient, SA and k-ω) and on the T3A bypass transition plate. Use for high Reynolds number flows – airfoils, flat plates, channels, wakes.
 ---
 
 # Turbulent flow – RANS / URANS (FlowPro)
@@ -8,21 +8,24 @@ description: Turbulent flow in FlowPro (RANS and URANS) – Spalart–Allmaras a
 Prerequisites: a mesh refined towards the walls (skill `flowpro-mesh`, block mesh), basic setup of the flow model
 (`flowpro-navier-stokes`, `flowpro-incompressible`), evaluation (`flowpro-postprocessing`).
 Templates: `Tools/FlowProControl/src/main/resources/flowpro/control/templates/rans_sa.txt`, `rans_sa_bcm.txt`,
-`rans_sst.txt`, `incompressible_sa.txt` (the model constants – copy them from there).
+`rans_kw.txt`, `incompressible_sa.txt`, `incompressible_kw.txt`, legacy `rans_sst.txt` (the model constants – copy them from there).
 
 ## Choice of the model
 
 | model | flow | unknowns | note |
 |---|---|---|---|
 | `SpalartAllmaras` | compressible | ρ, ρu, ρv, E, ρν̃ | most robust, recommended start |
-| `KOmegaSST` | compressible | ρ, ρu, ρv, E, ρk, ρω | Menter SST, Sutherland viscosity (`SuthConst`) |
+| `NavierStokesKOmega` | compressible | ρ, ρu, ρv, E, ρk, ρω̃ (ω̃ = ln ω) | k-ω: `variant = SST` (Menter SST-2003, default) or `Wilcox2006`, verified on the flat plate |
+| `IncompressibleNavierStokesKOmega` | incompressible | p, u, v, k, ω̃ | the same k-ω models, p = p + 2/3 k (k = 0 at walls), verified on the flat plate |
+| `KOmegaSST` | compressible | ρ, ρu, ρv, E, ρk, ρ ln ω | legacy, **do not use**: the k and ω sources are clipped to ≥ 0 (k never decays) |
 | `KOmega`, `KOmegaSutherland` | compressible | | older variants |
 | `SpalartAllmarasTrans` | compressible | as SA | SA + algebraic BCM transition (Cakmakcioglu et al. 2018), verified on T3A, see below |
 | `SpalartAllmarasTrans2` | compressible | as SA | prescribed transition location (`xt`, `lt`), experimental |
 | `IncompressibleNavierStokesSpalartAllmaras` | incompressible | p, u, v, ν̃ | "negative SA" (Allmaras 2012), ν̃ may be negative |
 
 Flow parameters (`reynolds`, `pIn0`, `pOut`, … or `VIn`, `viscosity`) as for the laminar models,
-`isFlowViscous` is not given. Output quantities: `mut` (SA), `k, omega, turbulentviscosity` (SST).
+`isFlowViscous` is not given. Output quantities: `mut` (SA: ν_t/ν; k-ω: μ_t/μ with the unlimited ω), `k, omega`
+(k-ω, dimensional), `turbulentviscosity` (legacy SST).
 
 ## Turbulence parameters
 
@@ -32,8 +35,19 @@ Flow parameters (`reynolds`, `pIn0`, `pOut`, … or `VIn`, `viscosity`) as for t
   `xi1 = 0.002`, `xi2 = 0.02`. **`vtIn` must be small (0.1)**: Term2 of the intermittency, ν_t/(ξ₂ν), with `vtIn = 3`
   already gives γ ≈ 1 in the boundary layer and the flow is turbulent from the leading edge (checked on T3A). Plain SA
   without the transition model is turbulent from the leading edge even with `vtIn = 0.1`.
-* SST: `kIn` = 1.5 (I·U∞)² and `omIn` = kIn/ν_t in solver units (stagnation state, lRef); constants
-  `a1 sk1 som1 alpha1 beta1 betast sk2 som2 alpha2 beta2 Prt SuthConst` from the template.
+* k-ω (`NavierStokesKOmega`, `IncompressibleNavierStokesKOmega`, templates `rans_kw.txt`, `incompressible_kw.txt`):
+  free stream `tuIn` (Tu in %) and `mutRatioIn` (μ_t/μ), converted to k∞ = 1.5 (Tu U∞)², ω∞ = ρk∞/(μ∞ ratio);
+  or `kIn`, `omIn` directly in solver units. The constants have the standard values (no need to give them; `a1 betaStar
+  sk1 sw1 beta1 sk2 sw2 beta2` may override SST). `Prt` (0.9), `SuthConst` (Sutherland viscosity, compressible only;
+  constant viscosity without it). The free stream k and ω decay towards the body (no sustaining terms).
+  * Unknown ω̃ = ln ω (Bassi et al. 2005): ω stays positive and its 1/y² rise at the wall is a straight line in ω̃.
+    The ω̃ equation has the extra source (μ + σ_ω μ_t)|∇ω̃|²; the sources use the realizable
+    ω_r = max(ω, 3 λ_max(S*)) (the Reynolds stress stays positive semidefinite) and max(k, 0). Without ω_r the
+    production γS²/ω of the ω̃ equation grows exponentially for an undershoot of ω̃ and the start blew up.
+  * Wall: k = 0, ω_w = `omWallFactor` · 6ν/(β₁y₁²) (Menter, default 10), y₁ = height of the first cell
+    (`ElementData.elemWallDistance` = largest wall distance of the element's vertices). Needs y⁺₁ ≲ 1.
+* Legacy `KOmegaSST`: `kIn` = 1.5 (I·U∞)² and `omIn` = kIn/ν_t in solver units (stagnation state, lRef); constants
+  `a1 sk1 som1 alpha1 beta1 betast sk2 som2 alpha2 beta2 Prt SuthConst` from the template `rans_sst.txt`.
 * The wall distance is computed automatically from the walls −1 at the first start and saved to `mesh/wallDistance.txt`
   – **delete the file after changing the mesh (or the wall types)**. A slip wall −4 does not count as a wall.
 
@@ -96,6 +110,38 @@ by 3 orders within ~250 steps – a long plateau at the beginning is therefore n
 y⁺ of the first cell ≈ 2.1. The flow is fully turbulent (laminar Blasius would give a 5× smaller c_f); from x ≈ 1 the deviation
 from the power-law correlation is within 2 %. The larger deviation near the leading edge: the correlations assume turbulence from the leading
 edge and the mesh is coarse there in the x direction (50 cells, `gx = 20`).
+
+## Verification – turbulent flat plate, k-ω (SST-2003, Wilcox 2006)
+
+The same plate (Re = 10⁶/m, M = 0.2 compressible, or incompressible `VIn = 1, 0`, `viscosity = 1e-6`), finer at the
+wall: `python FlowPro/simulations/skills/make_plate.py <geom>/mesh 45 2e-5` (12+50 × 45 quadrilaterals, first cell
+2e−5 → y⁺ ≈ 0.8, which the ω wall condition needs) and `MeshGenerator2D.jar --batch`. Free stream `tuIn = 1`,
+`mutRatioIn = 10`, `omWallFactor = 10`. Parameters: `examples/plate_kw.txt` (compressible), `examples/plate_inc_kw.txt`
+(incompressible).
+
+* **Start with a fixed CFL.** The adaptive CFL from the first step (CFL 1 → 31 in 9 steps) blows up at step ~10: the
+  boundary layer is only 2–3 cells thick, the shear S ~ 7000 makes the k and ω sources stiff (time scale ~5e−4 < dt) and
+  one Newton iteration per step oscillates ω̃ by ±85 at the edge of the young layer. Compressible: `CFL = 5` for 100 steps,
+  then `continueComputation = true`, `CFL = 0` (`maxCFL = 1000`); SST reached residual 3e−5 after ~1100 steps (t ≈ 12,
+  ~20 min, 6 threads) and then stagnated at 1e−5–8e−5 with c_f unchanged. Incompressible: staged CFL 5 / 50 / 500
+  (40 / 100 / 1500 steps, `umfpack`), residual 1e−7 after ~400 steps of the last stage.
+* `omWallFactor = 100` instead of 10: incompressible SST c_f changed by less than 0.3 % (0.00339 at x = 0.97 in both),
+  the wall value is not critical at y⁺ ≈ 0.8. The compressible run with 100 and the adaptive CFL stayed at CFL ≈ 4 with
+  a growing residual (stopped after 1000 steps) – keep the default 10.
+
+c_f (`scripts/plate_cf.py`, compressible `--U 0.2357`, incompressible `--U 1`), deviation from White:
+
+| x | Re_x | SA (same mesh) | SST comp. | SST incomp. | Wilcox comp. | Wilcox incomp. |
+|---|---|---|---|---|---|---|
+| 0.26 | 2.6e5 | 0.00412 (−16 %) | 0.00414 (−15 %) | 0.00424 (−13 %) | 0.00460 (−6 %) | 0.00468 (−4 %) |
+| 0.48 | 4.8e5 | 0.00377 (−13 %) | 0.00373 (−13 %) | 0.00381 (−12 %) | 0.00411 (−5 %) | 0.00418 (−3 %) |
+| 0.97 | 9.7e5 | 0.00340 (−10 %) | 0.00333 (−12 %) | 0.00339 (−10 %) | 0.00364 (−4 %) | 0.00370 (−2 %) |
+| 1.55 | 1.5e6 | 0.00318 (−9 %) | 0.00310 (−11 %) | 0.00316 (−9 %) | 0.00336 (−3 %) | 0.00342 (−2 %) |
+
+SST is 0–2.5 % below SA on the same mesh, as on the NASA TMR plate 2DZP (SST ~3 % below SA), so the ~10 % deficit of
+both against the correlations is the p = 1 discretisation, not the model. Wilcox 2006 gives 8–11 % more than SST (TMR:
+~6 %; the rest is probably its known sensitivity to the free stream ω). Compressible and incompressible agree within
+1.5–2 %. The peak μ_t/μ at x = 1 is 58 (Clauser estimate 0.0168 U δ*/ν ≈ 50).
 
 ## Verification – bypass transition, ERCOFTAC T3A (SA-BCM)
 

@@ -1,0 +1,46 @@
+%%% Incompressible RANS - k-omega model (SST-2003 or Wilcox 2006)
+%%% walls (-1) are no-slip with k = 0 and omega from the height of the first cell (y+ <= 1 needed)
+%%% inlet (-2) prescribes VIn, outlet (-3) pOut; boundary types: -1 wall, -2 inlet, -3 outlet, -4 slip wall
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%% physical parameters %%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%
+model = IncompressibleNavierStokesKOmega
+variant = SST   % SST (Menter SST-2003) or Wilcox2006
+results = pressure, velocity, vorticity, k, omega, mut   % quantities offered for plotting (GUI, postprocessing)
+dimension = 2
+viscosity = 1.5e-5   % kinematic viscosity (air, density = 1)
+density = 1
+VIn = 10, 0          % inlet velocity, the reference velocity
+pOut = 0             % outlet pressure (pressure = p + 2/3 rho k, k = 0 at walls)
+lRef = 1             % reference length
+
+%%% k-omega model
+tuIn = 1          % free stream turbulence intensity [%]
+mutRatioIn = 10   % free stream eddy viscosity ratio nu_t / nu
+%kIn =            % or k and omega of the free stream directly (solver units, instead of tuIn, mutRatioIn)
+%omIn =
+omWallFactor = 10 % wall omega = omWallFactor * 6 nu / (beta1 y1^2), y1 = first cell height
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%% numerical parameters %%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+continueComputation = false   % true / false
+steps = 40     % staged start: CFL 5 (40 steps), 50 (100 steps), 500 (continueComputation = true)
+residuum = 1e-7   % relative residuum at which the computation stops
+saveRate = 50
+
+spatialMethod = DGpureIncompressible
+timeMethod = BDFIncompressible
+timeOrder = 1
+linearSolver = umfpack       % gmres + blockilu0 + iterativeSolverTol = 0.1 for large meshes
+preconditioner = none
+order = 2   % order of accuracy in space (2 = linear polynomials in elements)
+CFL = 5
+threads = 4
+newtonIters = 1
+penalty = 1
+
+%%% stabilisation
+dampTol = 0     % shock sensor (artificial viscosity), 0 = off
+dampConst = 0

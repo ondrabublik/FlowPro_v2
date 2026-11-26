@@ -1,0 +1,39 @@
+%%% turbulent flat plate, Re = 1e6 per unit length, M = 0.2, k-omega SST (verification: c_f)
+model = NavierStokesKOmega
+variant = SST
+results = mach, pressure, velocity, temperature, k, omega, mut
+dimension = 2
+reynolds = 1e6
+prandtl = 0.72
+lRef = 1
+cv = 1
+kappa = 1.4
+isInletSupersonic = false
+attackAngle = 0
+pIn0 = 1
+rhoIn0 = 1
+pOut = 0.97250   % M = 0.2
+
+tuIn = 1          % free stream turbulence intensity [%]
+mutRatioIn = 10   % free stream mu_t / mu
+omWallFactor = 10
+Prt = 0.9
+
+continueComputation = false
+steps = 4000
+residuum = 1e-6
+saveRate = 200
+
+spatialMethod = DGpure
+timeMethod = BDF
+timeOrder = 1
+linearSolver = gmres
+preconditioner = ilu0
+order = 2
+CFL = 0          % after a start with CFL = 5 (100 steps), see the k-omega verification
+maxCFL = 1000
+threads = 6
+newtonIters = 1
+penalty = 1
+dampTol = 0
+dampConst = 0
