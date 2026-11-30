@@ -9,6 +9,9 @@ import java.io.Serializable;
 public class ElementData implements Serializable {
     
     public double currentWallDistance;
+    // largest wall distance of the element's vertices; for an element at the
+    // wall the height of the first cell (wall boundary condition of omega)
+    public double elemWallDistance;
     public double[] currentX;
     public double[] meshVelocity;
     public double currentT;

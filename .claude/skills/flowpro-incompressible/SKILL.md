@@ -59,7 +59,7 @@ dampConst = 0
 Key solver settings (verified, see below):
 * **`preconditioner = blockilu0`** – `ilu0` ends with "zero pivot" (the continuity equation has no time derivative,
   elements with two boundary faces have a zero diagonal pressure term). `blockjacobi` does not converge.
-* **`iterativeSolverTol = 0.1`** – GMRES(30) with 5 restarts does not reach the default tolerance 1e−2 for this system
+* **`iterativeSolverTol = 0.1`** – GMRES(30) with 5 restarts (the defaults of `gmresKrylovDim` and `gmresRestarts`) does not reach the default tolerance 1e−2 for this system
   ("GMRES does not converge" in the 2nd step, the step is halved until the computation aborts – a smaller `dt` does not help, the pressure part
   of the system does not depend on `dt`). The inexact Newton method then needs 2–3 iterations (`newtonIters = 3`, `newtonIterTol = 1e-3`).
 * `timeOrder = 2` with a fixed `dt`; the first step is BDF1 automatically. An impulsive start from `VIn` (default initial

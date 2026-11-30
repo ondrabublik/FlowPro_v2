@@ -336,15 +336,20 @@ public class SpalartAllmaras extends Aerodynamics {
             stress[dim * d + d] += lam * trace;
         }
 
-        double vt = max(0, W[dim + 2] / rho);
+        // vt = nu~ * Re (solver units), chi = nu~/nu = rho * vt; negative nu~
+        // (DG undershoots) is treated by the negative SA model (Allmaras,
+        // Johnson, Spalart 2012): nu_t = 0, diffusion coefficient nu + nu~ fn
+        double vt = W[dim + 2] / rho;
         double[] vtDer = new double[dim];
         for (int d = 0; d < dim; ++d) {
             vtDer[d] = 1 / rho * (dW[d * nEqs + dim + 2] - dW[d * nEqs] * vt);
         }
 
-        double xi = rho*vt; // vt/v ????????
+        double xi = rho * vt; // chi = nu~/nu
+        double diffCoef = 1 + xi * negativeFn(xi); // (nu + nu~ fn)/nu
+        xi = max(0, xi);
         double fv1 = xi * xi * xi / (xi * xi * xi + cv1 * cv1 * cv1);
-        double mut = rho * vt * fv1;
+        double mut = xi * fv1;
 
         double constant = kapa / (kapa - 1) * (1 / Pr + mut / Prt);
         double[] flux = new double[nEqs];
@@ -355,7 +360,7 @@ public class SpalartAllmaras extends Aerodynamics {
                 tmp += velocity[f] * (1 + mut) * stress[dim * d + f];
             }
             flux[dim + 1] += (tmp + constant * pOverRhoDer[d]) * n[d] / Re;
-            flux[dim + 2] += 1 / (Re * sigma) * (1 + rho * vt) * vtDer[d] * n[d];
+            flux[dim + 2] += 1 / (Re * sigma) * diffCoef * vtDer[d] * n[d];
         }
 
         return flux;
@@ -392,8 +397,6 @@ public class SpalartAllmaras extends Aerodynamics {
         W[0] = limiteRho(W[0]);
         double rho = W[0];
 
-        double lam = -2. / 3; // Stokesuv vztah
-
         double[] velocity = new double[dim];
         for (int d = 0; d < dim; ++d) {
             velocity[d] = W[d + 1] / rho;
@@ -406,48 +409,96 @@ public class SpalartAllmaras extends Aerodynamics {
             }
         }
 
-        // stress tensor calculation
-        double[] stress = new double[dim * dim];
-        double trace = .0;
+        // vt = nu~ * Re (solver units, mu = 1), chi = nu~/nu = rho * vt
+        double vt = W[dim + 2] / rho;
+        double vtDerMag = 0;    // |grad vt|^2
+        double rhoDerVtDer = 0; // grad rho . grad vt
         for (int d = 0; d < dim; ++d) {
-            trace += velocityJac[dim * d + d];
-            for (int f = 0; f < dim; ++f) {
-                stress[dim * d + f] = velocityJac[dim * d + f] + velocityJac[dim * f + d];
-            }
-        }
-        for (int d = 0; d < dim; ++d) {
-            stress[dim * d + d] += lam * trace;
-        }
-        double Smag = matrixMagnitude(stress) / 2;
-
-        double vt = max(0, W[dim + 2] / rho);
-        double vtDerMag = 0;
-        for (int d = 0; d < dim; ++d) {
-            double vtDer = 1 / rho * (dW[d * nEqs + dim + 2] - dW[d * nEqs] * vt);
+            double rhoDer = dW[d * nEqs];
+            double vtDer = 1 / rho * (dW[d * nEqs + dim + 2] - rhoDer * vt);
             vtDerMag += vtDer * vtDer;
-        }
-
-        // turbulence limit
-        if (vt < 0) {
-            vt = 0;
+            rhoDerVtDer += rhoDer * vtDer;
         }
 
         double D = elem.currentWallDistance;
-        double xi = rho*vt; // vt/v 
-        double ft2 = 0;//ct3*Math.exp(-ct4*xi*xi);
+        double[] source = new double[nEqs];
+        if (vt < 0) {
+            // negative SA (Allmaras, Johnson, Spalart 2012): without it a
+            // negative undershoot of the DG solution has no restoring source,
+            // the positive overshoot next to it then triggers production
+            // (S809 nose with the BCM transition model)
+            double xn = rho * vt;
+            double Om = rotationMagnitude(velocityJac);
+            source[dim + 2] = cb1 * (1 - ct3) * rho * Om * vt
+                    + 1 / Re * cw1 * rho * (vt / D) * (vt / D)
+                    + 1 / (Re * sigma) * (cb2 * rho * vtDerMag - (1 / rho + vt * negativeFn(xn)) * rhoDerVtDer);
+            return source;
+        }
+        double xi = rho * vt; // chi = nu~/nu
+        double ft2 = 0;
         double fv1 = xi * xi * xi / (xi * xi * xi + cv1 * cv1 * cv1);
         double fv2 = 1 - xi / (1 + xi * fv1);
         double Om = rotationMagnitude(velocityJac);
-        //double S = Om + C_prod * Math.min(0, Smag - Om) + 1 / Re * vt / (ka * ka * D * D) * fv2;
-        double S = Om + 1 / Re * vt / (ka * ka * D * D) * fv2;
-        double rt = Math.min(vt / (Re * S * ka * ka * D * D), 10);
+        double S = modifiedVorticity(Om, 1 / Re * vt / (ka * ka * D * D) * fv2);
+        double rt = S > 1e-12 ? Math.min(vt / (Re * S * ka * ka * D * D), 10) : 10;
 
         double g = rt + cw2 * (Math.pow(rt, 6.0) - rt);
         double fw = g * Math.pow((1 + Math.pow(cw3, 6.0)) / (Math.pow(g, 6.0) + Math.pow(cw3, 6.0)), 1.0 / 6);
 
-        double[] source = new double[nEqs];
-        source[dim + 2] = limitDestruction(1 / Re * rho * cb2 * vtDerMag + cb1 * (1 - ft2) * rho * S * vt - 1 / Re * (cw1 * fw - cb1 / (ka * ka) * ft2) / rho * (rho * vt / D) * (rho * vt / D));
+        double gamma = productionFactor(rho, Om, D, xi, fv1);
+
+        // compressible SA (NASA TMR) multiplied by Re:
+        // P = gamma cb1 (1-ft2) rho S~ vt
+        // D = (cw1 fw - cb1/ka^2 ft2) rho (vt/d)^2 / Re
+        // + cb2/sigma rho |grad vt|^2 / Re - 1/sigma (1/rho + vt) grad rho . grad vt / Re
+        // The source is not clipped (limitDestruction): the near-wall destruction
+        // is about cw1 ka^2 u_tau^2 Re in solver units, i.e. above 100 already at
+        // Re ~ 2e6, and clipping it inflates nu~ at the wall and c_f (x3 on S809).
+        source[dim + 2] = gamma * cb1 * (1 - ft2) * rho * S * vt
+                - 1 / Re * (cw1 * fw - cb1 / (ka * ka) * ft2) * rho * (vt / D) * (vt / D)
+                + 1 / (Re * sigma) * (cb2 * rho * vtDerMag - (1 / rho + vt) * rhoDerVtDer);
         return source;
+    }
+
+    /**
+     * Function fn of the negative SA model: 1 for chi >= 0, otherwise
+     * (cn1 + chi^3) / (cn1 - chi^3) with cn1 = 16, so that the diffusion
+     * coefficient nu + nu~ fn stays positive.
+     */
+    protected double negativeFn(double chi) {
+        if (chi >= 0) {
+            return 1;
+        }
+        final double cn1 = 16;
+        double chi3 = chi * chi * chi;
+        return (cn1 + chi3) / (cn1 - chi3);
+    }
+
+    /**
+     * Modified vorticity S~ = Omega + Sbar with the limiter of Allmaras et al.
+     * (2012), which keeps S~ positive when fv2 < 0 makes Sbar negative.
+     */
+    protected double modifiedVorticity(double Om, double Sbar) {
+        final double cv2 = 0.7;
+        final double cv3 = 0.9;
+        if (Sbar >= -cv2 * Om) {
+            return Om + Sbar;
+        }
+        return Om + Om * (cv2 * cv2 * Om + cv3 * Sbar) / ((cv3 - 2 * cv2) * Om - Sbar);
+    }
+
+    /**
+     * Multiplier of the production term; 1 for the fully turbulent model,
+     * transition models override it (intermittency).
+     *
+     * @param rho density
+     * @param Om vorticity magnitude (solver units)
+     * @param D wall distance
+     * @param chi nu~/nu
+     * @param fv1 damping function, nu_t/nu = chi * fv1
+     */
+    protected double productionFactor(double rho, double Om, double D, double chi, double fv1) {
+        return 1;
     }
 
     @Override

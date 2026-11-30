@@ -1,0 +1,74 @@
+%%% RANS - compressible turbulent flow, k-omega model (SST-2003 or Wilcox 2006)
+%%% walls (-1) are no-slip with k = 0 and omega from the height of the first cell (y+ <= 1 needed)
+%%% boundary types of the mesh: -1 wall, -2 inlet, -3 outlet, -4 inviscid wall (slip)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%% physical parameters %%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%
+model = NavierStokesKOmega
+variant = SST   % SST (Menter SST-2003) or Wilcox2006
+results = mach, pressure, velocity, temperature, k, omega, mut   % quantities offered for plotting (GUI, postprocessing)
+dimension = 2
+reynolds = 1e6   % Reynolds number (of the undisturbed flow, length lRef)
+prandtl = 0.72
+lRef = 1
+
+%%% gas: either kappa, or cp and cv must be defined
+cv = 1        % heat capacity at constant volume
+kappa = 1.4   % heat capacity ratio
+
+%%% inlet (boundary type -2)
+isInletSupersonic = false  % true / false
+attackAngle = 0   % angle of attack
+%%% subsonic inlet (isInletSupersonic = false): stagnation state
+pIn0 = 1    % inlet stagnation pressure
+rhoIn0 = 1  % inlet stagnation density
+%TIn0 =     % inlet stagnation temperature (instead of rhoIn0)
+%%% supersonic inlet (isInletSupersonic = true)
+%pIn =      % inlet pressure
+%rhoIn =    % inlet density
+%vIn =      % inlet velocity
+
+%%% outlet (boundary type -3)
+pOut = 0.9   % outlet pressure (pIn0 / pOut gives the Mach number)
+%machInf =      % Mach number of undisturbed flow (instead of pOut)
+
+%%% k-omega model
+tuIn = 1          % free stream turbulence intensity [%]
+mutRatioIn = 10   % free stream eddy viscosity ratio mu_t / mu
+%kIn =            % or k and omega of the free stream directly (solver units, instead of tuIn, mutRatioIn)
+%omIn =
+omWallFactor = 10 % wall omega = omWallFactor * 6 nu / (beta1 y1^2), y1 = first cell height
+gradOmegaLimit = 1      % bound of (nu + sigma nu_t)|grad w~|^2 by beta omega (w~ = ln omega); needed for y+ >> 1, 0 = off
+%crossDiffusionLimit = 0 % bound of the cross diffusion by beta omega, 0 = off (bounds >= 1 changed c_f by 2-11 %)
+%%% coarse walls (y+ ~ 10-15) with a low free stream turbulence (tuIn <= 0.5): artificial viscosity
+%%% on k and w~ only, coefficient = nu in solver units (1/reynolds); stabilised tuIn = 0.5 at y+ 13, c_f -1 %
+%dampInnerTol = 1
+%dampInnerCoef = 0, 0, 0, 0, 1e-6, 1e-6
+Prt = 0.9         % turbulent Prandtl number
+%SuthConst = 0.942 % Sutherland viscosity: 110.4 K related to the stagnation temperature (293 K = 2.5 for cv = 1); constant viscosity if not given
+%%% the model constants (a1, betaStar, sk1, sw1, beta1, sk2, sw2, beta2) have the standard values, they may be overridden here
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%% numerical parameters %%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+continueComputation = false   % true / false
+steps = 100    % staged fixed CFL: 5 (100 steps), then continueComputation = true with CFL 50 (200), 500
+residuum = 1e-6   % relative residuum at which the computation stops
+saveRate = 50
+
+spatialMethod = DGpure
+timeMethod = BDF
+timeOrder = 1
+linearSolver = gmres
+preconditioner = ilu0
+order = 2   % order of accuracy in space (2 = linear polynomials in elements)
+CFL = 5     % fixed; the adaptive CFL (<= 0) after this start stalled at CFL ~ 5 (y+ 0.8 plate)
+maxCFL = 1000
+threads = 4
+newtonIters = 1
+penalty = 1
+
+%%% stabilisation
+dampTol = 0     % shock sensor (artificial viscosity), 0 = off
+dampConst = 0

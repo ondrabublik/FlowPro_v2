@@ -1,0 +1,32 @@
+%%% turbulent flat plate, Re = 1e6 per unit length, incompressible, k-omega SST (verification: c_f)
+model = IncompressibleNavierStokesKOmega
+variant = SST
+results = pressure, velocity, vorticity, k, omega, mut
+dimension = 2
+VIn = 1, 0
+density = 1
+viscosity = 1e-6   % Re = 1e6 per unit length
+pOut = 0
+lRef = 1
+
+tuIn = 1          % free stream turbulence intensity [%]
+mutRatioIn = 10   % free stream nu_t / nu
+omWallFactor = 10
+
+continueComputation = false
+steps = 3000
+residuum = 1e-7
+saveRate = 100
+
+spatialMethod = DGpureIncompressible
+timeMethod = BDFIncompressible
+timeOrder = 1
+linearSolver = umfpack
+preconditioner = none
+order = 2
+CFL = 5
+threads = 6
+newtonIters = 1
+penalty = 1
+dampTol = 0
+dampConst = 0

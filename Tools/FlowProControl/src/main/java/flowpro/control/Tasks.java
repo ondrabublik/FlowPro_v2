@@ -138,9 +138,12 @@ final class Tasks {
         ISENTROPIC("Isentropic Euler equations - compressible, no energy equation", "isentropic"),
         NAVIER_STOKES("Navier-Stokes equations - compressible, laminar", "navierstokes"),
         RANS_SA("RANS - compressible, Spalart-Allmaras", "rans_sa"),
-        RANS_SST("RANS - compressible, k-omega SST", "rans_sst"),
+        RANS_SA_BCM("RANS - compressible, Spalart-Allmaras + BCM transition", "rans_sa_bcm"),
+        RANS_KW("RANS - compressible, k-omega (SST-2003 / Wilcox 2006)", "rans_kw"),
+        RANS_SST("RANS - compressible, k-omega SST (legacy KOmegaSST)", "rans_sst"),
         INCOMPRESSIBLE("Incompressible Navier-Stokes - laminar", "incompressible"),
-        INCOMPRESSIBLE_SA("Incompressible RANS - Spalart-Allmaras", "incompressible_sa");
+        INCOMPRESSIBLE_SA("Incompressible RANS - Spalart-Allmaras", "incompressible_sa"),
+        INCOMPRESSIBLE_KW("Incompressible RANS - k-omega (SST-2003 / Wilcox 2006)", "incompressible_kw");
 
         final String label;
         final String resource;

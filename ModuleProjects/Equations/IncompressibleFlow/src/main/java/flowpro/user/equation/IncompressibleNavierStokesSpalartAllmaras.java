@@ -380,7 +380,7 @@ public class IncompressibleNavierStokesSpalartAllmaras implements Equation {
             double g = rt + cw2 * (Math.pow(rt, 6.0) - rt);
             double fw = g * Math.pow((1 + Math.pow(cw3, 6.0)) / (Math.pow(g, 6.0) + Math.pow(cw3, 6.0)), 1.0 / 6);
 
-            source[dim + 1] = cb1 * (1 - ft2) * S * vt; // production
+            source[dim + 1] = productionFactor(Om, D, xi, fv1) * cb1 * (1 - ft2) * S * vt; // production
             source[dim + 1] -= 1 / Re * (cw1 * fw - cb1 / (ka * ka) * ft2) * (vt / D) * (vt / D); // destruction
         } else {
             // negative SA model: the negative values decay back to zero
@@ -633,6 +633,19 @@ public class IncompressibleNavierStokesSpalartAllmaras implements Equation {
         }
         double xi3 = xi * xi * xi;
         return (CN1 + xi3) / (CN1 - xi3);
+    }
+
+    /**
+     * Factor multiplying the production term of the SA equation (vt >= 0); 1
+     * for the plain model, overridden by transition models (intermittency).
+     *
+     * @param Om vorticity magnitude (solver units)
+     * @param D wall distance (solver units)
+     * @param chi nu~/nu
+     * @param fv1 damping function, nu_t/nu = chi * fv1
+     */
+    protected double productionFactor(double Om, double D, double chi, double fv1) {
+        return 1;
     }
 
     public double limitDestruction(double d) {

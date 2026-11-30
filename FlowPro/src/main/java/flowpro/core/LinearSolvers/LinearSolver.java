@@ -50,7 +50,7 @@ abstract public class LinearSolver {
             LinearSolverType linearSolverType = LinearSolverType.valueOf(par.linearSolver.toLowerCase());
             switch (linearSolverType) {
                 case gmres:
-                    solver = new Gmres(A, M, 30, 5, par.iterativeSolverTol, par.nThreads);
+                    solver = new Gmres(A, M, par.gmresKrylovDim, par.gmresRestarts, par.iterativeSolverTol, par.nThreads);
                     System.out.println("linear solver: GMRES");
                     break;
 //                case "jacobi":

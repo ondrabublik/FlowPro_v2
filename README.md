@@ -16,9 +16,9 @@ physical models and the GUI tools. Unlike the original
 * Moving and deforming meshes (ALE with discrete geometric conservation law), coupling with rigid and elastic bodies
 * Parallel computation by domain decomposition
 * Stabilization: artificial viscosity, limiters, positivity limiter
-* Bundled models: compressible Euler / Navier–Stokes, RANS (Spalart–Allmaras, k-ω, k-ω SST),
-  incompressible Navier–Stokes (laminar and Spalart–Allmaras), 3D flow in a rotating frame,
-  shallow water, scalar equations, Schrödinger equation
+* Bundled models: compressible Euler / Navier–Stokes, incompressible Navier–Stokes, RANS for both
+  (negative Spalart–Allmaras, SA-BCM transition model, k-ω SST-2003 and Wilcox 2006), 3D flow in a rotating
+  frame, shallow water, scalar equations, Schrödinger equation
 * GUI for managing tasks, generating 2D meshes, running and monitoring computations and viewing results
 
 ## Repository layout
@@ -56,8 +56,8 @@ and `MeshGenerator2D.jar` into the `FlowPro` directory. Modules are copied into 
 Run `FlowProControl.bat` in the root directory (or `java -jar FlowProControl.jar` in `FlowPro`).
 
 * a **task** (`FlowPro/simulations/GUI/NAME`) has one mesh and any number of computations
-* new computations can start from model templates (Euler, Navier–Stokes, RANS SA, RANS k-ω SST,
-  incompressible laminar and SA) or from the parameters of another computation
+* new computations can start from model templates (Euler, Navier–Stokes, RANS SA, SA-BCM and k-ω,
+  incompressible laminar, SA and k-ω) or from the parameters of another computation
 * the *Mesh* tab draws the geometry (polygons, rectangles, circles, NACA profiles, channels), sets
   boundary conditions and local cell sizes and generates a triangular mesh (Delaunay + Ruppert refinement)
 * parameters are edited in a table with descriptions; computations can be run, stopped (results are saved)
@@ -136,7 +136,7 @@ how to set up, run and evaluate typical tasks, each verified on a test problem:
 | `flowpro-euler` | unsteady compressible inviscid flow | Sod shock tube vs. exact solution |
 | `flowpro-navier-stokes` | unsteady compressible viscous flow | cylinder, Re = 100, M = 0.2 |
 | `flowpro-incompressible` | unsteady incompressible viscous flow | cylinder, Re = 100 |
-| `flowpro-turbulence` | RANS / URANS (Spalart–Allmaras, k-ω SST) | turbulent flat plate, skin friction |
+| `flowpro-turbulence` | RANS / URANS (Spalart–Allmaras, k-ω), transition (SA-BCM) | turbulent flat plate (skin friction), T3A bypass transition, S809 airfoil (natural transition; the 4° case did not converge) |
 | `flowpro-moving-boundary` | moving and deforming meshes (ALE, rigid bodies, free motion) | cylinder oscillating in a fluid at rest vs. Stokes solution, cylinder on a torsional spring |
 | `flowpro-postprocessing` | running, monitoring, export, forces, Strouhal number | used by all the skills |
 

@@ -167,6 +167,9 @@ public abstract class Element implements Serializable {
         verticesOld2 = new double[nVertices][dim];
 
         elemData = new ElementData(dim);
+        for (double wd : wallDistance) {
+            elemData.elemWallDistance = Math.max(elemData.elemWallDistance, wd);
+        }
         centreVolumeInterpolant = new double[nVertices];
         Arrays.fill(centreVolumeInterpolant, 1.0 / nVertices);
 
