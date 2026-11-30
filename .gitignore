@@ -17,6 +17,9 @@ log.out*
 /FlowPro/FlowProControl.jar
 /FlowPro/MeshGenerator2D.jar
 /FlowPro/modules/
+# local side deployments (own jars, links to simulations and lib), backups
+/FlowPro/deploy_*/
+*.bak
 
 # --- local configuration ----------------------------------------------------
 /FlowPro/args.txt

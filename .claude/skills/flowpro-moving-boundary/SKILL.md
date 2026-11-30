@@ -13,8 +13,8 @@ Prerequisites: a mesh with ALE tags (skill `flowpro-mesh`), a flow model (`flowp
 The body moves as a rigid body (translation x, y, rotation α about `rotationCenters`), the mesh deforms: a node is moved
 by `b(x)·(body motion)`, where the blending function b = 1 on the body and 0 on the fixed boundary (solution of the Laplace equation
 on the mesh). The equations are in the ALE form with the mesh velocity, `gcl = true` (default) ensures the discrete geometric
-conservation law for BDF (a uniform flow is preserved exactly on a moving mesh). Explicit RK and `BDFIncompressible`
-have no GCL – use `timeMethod = BDF` for a moving mesh (with the incompressible model only small deformations).
+conservation law for `BDF` and `BDFIncompressible` (a uniform flow is preserved exactly on a moving mesh). Explicit RK
+has no GCL – use an implicit method for a moving mesh.
 
 ## Mesh
 

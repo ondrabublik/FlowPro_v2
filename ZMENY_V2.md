@@ -166,6 +166,8 @@ a pro dávkový režim.
   k-ω SST, nestlačitelné Navier–Stokes a nestlačitelné RANS Spalart–Allmaras (`templates/*.txt` v aplikaci).
   Popisují podzvukové proudění kanálem (okrajové podmínky −1 stěna, −2 vstup, −3 výstup) a obsahují
   parametr `results` s veličinami modelu; všechny byly ověřeny výpočtem na síti GAMM.
+  Později přibyly RANS SA-BCM (`rans_sa_bcm`) a k-ω (`rans_kw`, `incompressible_kw`), viz kap. 8; původní k-ω SST
+  (`rans_sst`, model `KOmegaSST`) je označen jako zastaralý.
   Nestlačitelné šablony používají `blockilu0`: rovnice kontinuity nemá časovou derivaci tlaku a u elementu
   se dvěma hranicemi (roh kanálu) je tlak vázán jen přes jedinou vnitřní hranu, takže jedna tlaková
   neznámá má nulovou diagonálu a `ilu0` (bez pivotace) skončí chybou „zero pivot“.
@@ -261,7 +263,7 @@ a pro dávkový režim.
   jako ALE členy residua (`Element.applyGCLMassMatrix`). Konstantní stav je pak přesným řešením.
   Ověřeno na čtverci 10×10 (512 trojúhelníků, p = 1, deformace `Test2D` s nehybnou hranicí, klidný plyn,
   100 kroků, jedna perioda): odchylka od počátečního stavu BDF1 0,22 → 1,5e−14, BDF2 0,28 → 2,3e−13.
-  Neřešeno: explicitní metody (RK používají pevnou M⁻¹) a `BDFIncompressible*`.
+  Neřešeno: explicitní metody (RK používají pevnou M⁻¹). `BDFIncompressible*` GCL používají také (viz kap. 8).
 * **Rychlost sítě v objemu** – `ElementData.meshVelocity` se v objemových kvadraturních bodech nenastavovala
   (zůstávala hodnota z poslední stěny); používají ji např. zdrojové členy a odhad vlastních čísel.
 * **Vlastní číslo** (Rusanovův tok, časový krok, umělá viskozita) v `Aerodynamics` (všechny stlačitelné
@@ -338,3 +340,47 @@ Testy odhalily a opravily tyto chyby:
   na vnitřních stěnách chyběla derivace skokového členu DDG β0·[W]/dL, na hraničních stěnách se při perturbaci W
   nepřepočítával skokový člen (v kódu byl komentář „derivace se taky meni“) a perturbace gradientu měnila jen
   polovinu průměru (na hranici je dWR kopie dWL). Navíc se tu `beta0` trvale přepisoval podle globálního řádu.
+
+---
+
+## 8. Dynamika těles, GCL a turbulentní modely (listopad 2026)
+
+### Dynamika těles a pohyblivá síť
+
+* **`Rigid2D`, `Rigid2DLocalStep`** – rovnice rotace dostávala sílu Fx místo momentu; před `tKick` se v každé
+  Newtonově iteraci přepisovala poloha a volný pohyb po `tKick` explodoval. Stav těles se ukládá do
+  `bodiesState.txt` a při `continueComputation = true` se obnoví.
+* **`bodiesDynamic.txt`** se maže jen při novém výpočtu; moduly dynamiky respektují přepsání parametrů `-p`.
+* **`tEnd`** – zbytek kratší než 1e−6·dt (zaokrouhlení součtu kroků) se už nepočítá jako samostatný krok.
+* **Postprocessing** pohyblivé sítě kreslí konečné řešení na deformované síti `PXY.txt`.
+* **GCL v `BDFIncompressible1/2`** – matice hmotnosti na pohyblivé síti se počítá z diskrétního GCL jako u `BDF`.
+* **GMRES** – nové parametry `gmresKrylovDim` (výchozí 30) a `gmresRestarts` (výchozí 5).
+
+### Spalart–Allmaras a přechodový model SA-BCM
+
+* **`SpalartAllmaras`** – zdrojový člen ve stlačitelném tvaru podle NASA TMR, limiter S̃ (Allmaras 2012).
+* **Záporné ν̃** – stlačitelný SA používá pro ν̃ < 0 negativní model (Allmaras, Johnson, Spalart 2012) a zdrojový člen
+  se už neořezává zdola na −100 (`limitDestruction`). Ořez při větším Re omezoval destrukci u stěny a na profilu S809
+  zvyšoval c_f 3×. *Pozor: výsledky stlačitelného SA se tím mění.* Na turbulentní desce (Re = 10⁶/m, p = 1) je
+  c_f teď o 9–16 % pod Whiteovou korelací (dřív o 2,5–11 %, shodou okolností díky ořezu).
+* **`SpalartAllmarasTrans`** – přepsán na algebraický model BCM (parametry `tuInf`, `xi1`, `xi2`). Ověřen na desce T3A
+  (začátek přechodu do ~10 % v Re_x) a na profilu S809: při 0° leží začátek přechodu na horní straně na x = 0,56,
+  na spodní na 0,49 (měření udává x_T 0,56 a 0,50), c_d je 0,0059 proti naměřeným 0,0069–0,0071. Případ 4°
+  nezkonvergoval. Senzor umělé viskozity pro ν̃ je samostatný.
+* **`IncompressibleNavierStokesSpalartAllmarasTrans`** (nový) – nestlačitelný SA-BCM, ověřen na T3A. Nestlačitelné SA
+  modely potřebují zadat `viscosity`; samotný `reynolds` vede k dělení nulou (neopraveno).
+* **Vzdálenost od stěny** – vrcholy, které nepatří žádnému elementu, už výpočet nezastaví.
+
+### Modely k-ω
+
+* **`NavierStokesKOmega`, `IncompressibleNavierStokesKOmega`** (nové) – `variant = SST` (Menter SST-2003) nebo
+  `Wilcox2006`, neznámá ω̃ = ln ω. Na desce s y⁺ ≈ 0,8 se SST liší od SA na stejné síti nejvýš o 2,5 %.
+  `KOmegaSST` je zastaralý (zdroje k a ω ořezává na ≥ 0).
+* **Hrubá síť u stěny (y⁺ ≈ 13)** – `gradOmegaLimit` (výchozí 1) hladce omezuje zdroj (ν + σ_ω ν_t)|∇ω̃|² na
+  βω; c_f na desce s y⁺ ≈ 0,8 tím vzroste o 1,2–1,5 %. `crossDiffusionLimit` je ve výchozím stavu vypnutý. Umělou
+  viskozitu lze zapnout jen pro k a ω̃ (`dampInnerTol`, `dampInnerCoef`). Deska s y⁺ ≈ 13 konverguje pro `tuIn` ≥ 1,
+  s umělou viskozitou i pro 0,5.
+* **Neřešeno:** lopatková mříž s y⁺ ≈ 13 dál diverguje (14 m/s nezkonverguje, 30 m/s spadne). Podrobnosti:
+  [KOmega_SST_findings.md](ModuleProjects/Equations/IncompressibleFlow/KOmega_SST_findings.md).
+
+Postupy, nastavení a výsledky ověření jsou ve skillu `.claude/skills/flowpro-turbulence`.
