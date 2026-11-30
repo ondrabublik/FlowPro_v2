@@ -1,0 +1,55 @@
+%%% S809 airfoil, Re = 2e6, M = 0.15, Delft LTT (Tu = 0.02-0.04 %), SA-BCM transition, alpha = 0
+%%% alpha = 4 deg: attackAngle = 0.0698132; see SKILL.md (starting vortex, wake cut) before running lifting cases
+%%% boundary types: -1 airfoil, -2 far field (semicircle and lines y = -+25), -3 outlet x = 26 (C-mesh, s809_mesh.py)
+model = SpalartAllmarasTrans
+results = mach, pressure, velocity, vorticity, temperature, mut
+dimension = 2
+reynolds = 2e6
+prandtl = 0.72
+lRef = 1
+cv = 1
+kappa = 1.4
+isInletSupersonic = false
+attackAngle = 0   % radians
+pIn0 = 1
+rhoIn0 = 1
+pOut = 0.984408   % M = 0.15
+
+vtIn = 0.01  % BCM: chi_inf = 0.1 lets nu~ grow in the laminar BL at the nose (Term2 ~ chi^2)
+tuInf = 0.035     % free stream turbulence intensity in percent (Delft LTT at 50 m/s)
+xi1 = 0.002
+xi2 = 0.02
+sigma = 0.6667
+cb1 = 0.1355
+cb2 = 0.622
+ka = 0.41
+cw2 = 0.3
+cw3 = 2
+cv1 = 7.1
+ct1 = 1
+ct2 = 2
+ct3 = 1.2
+ct4 = 0.5
+Prt = 0.9
+C_prod = 2
+
+residuum = 1e-6
+saveRate = 100
+
+spatialMethod = DGpure
+timeMethod = BDF
+timeOrder = 1
+linearSolver = gmres
+preconditioner = ilu0
+order = 2
+CFL = 50   % fresh start; continue with CFL = 600 (continueComputation = true)
+maxCFL = 1000
+newtonIters = 1
+penalty = 1
+dampTol = 0
+dampConst = 0
+dampInnerTol = 0.5   % nu~ sensor only (SpalartAllmarasTrans)
+dampInnerCoef = 0, 0, 0, 0, 2e-4   % artificial viscosity of the nu~ equation only
+continueComputation = false
+threads = 8
+steps = 8000

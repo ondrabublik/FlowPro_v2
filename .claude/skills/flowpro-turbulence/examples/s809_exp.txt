@@ -1,0 +1,19 @@
+# S809 airfoil, Delft low-turbulence wind tunnel (Tu = 0.02-0.04 %), R = 2.0e6, transition free.
+# Somers, Design and Experimental Results for the S809 Airfoil, NREL/SR-440-6918 (1997).
+# Transition location x_T/c read from fig. 15(c) (microphone measurements; with a laminar separation bubble this is
+# the turbulent reattachment point; bars = beginning..end of natural transition; reading accuracy about 0.01c;
+# angles of attack in fig. 15 are NOT corrected for the tunnel walls).
+# alpha[deg]  xT_upper  xT_lower
+0.0   0.56  0.50
+1.0   0.55  0.50
+2.0   0.55  0.51
+3.0   0.54  0.51
+4.0   0.53  0.51
+5.25  0.44-0.48  0.52
+5.5   0.38-0.42  0.52
+6.0   0.27-0.29  0.52
+7.0   0.13  0.52
+8.0   0.07  0.52
+#
+# Section characteristics read from fig. 22(c) (accuracy about 0.02 in c_l, 0.0002 in c_d):
+# c_d = 0.0069-0.0071 for c_l = 0.1 ... 0.7 (laminar bucket), c_l(0 deg) = 0.15, c_l(4 deg) = 0.55, c_l(6 deg) = 0.73.

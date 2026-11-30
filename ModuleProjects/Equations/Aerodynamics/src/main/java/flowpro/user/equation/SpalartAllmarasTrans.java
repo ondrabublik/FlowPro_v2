@@ -17,8 +17,14 @@ import java.io.IOException;
  * Proc. IMechE Part C 232 (2018), 3915-3929.
  *
  * Parameters: tuInf (free stream turbulence intensity in percent),
- * xi1 (0.002), xi2 (0.02). The free stream vtIn should be small (about 0.1 or
- * less), otherwise Term2 switches the production on everywhere.
+ * xi1 (0.002), xi2 (0.02). The free stream vtIn should be small (0.01-0.025
+ * as recommended by NASA TMR), otherwise Term2 switches the production on in
+ * the laminar boundary layer.
+ *
+ * The inner damping (dampInnerTol > 0) uses the sensor of the nu~ equation
+ * itself for nu~ (the flow equations keep the density sensor), so
+ * dampInnerCoef = 0 0 0 0 c smooths only the overshoots of nu~ at the
+ * transition front, which would otherwise switch Term2 on upstream of it.
  *
  * @author obublik
  */
@@ -46,5 +52,13 @@ public class SpalartAllmarasTrans extends SpalartAllmaras {
         double term1 = Math.max(ReTheta - ReThetaC, 0) / (xi1 * ReThetaC);
         double term2 = Math.max(chi * fv1 / xi2, 0);
         return 1 - Math.exp(-(Math.sqrt(term1) + Math.sqrt(term2)));
+    }
+
+    @Override
+    public double[] combineShockSensors(double[] shock) {
+        double nuSensor = shock[dim + 2];
+        super.combineShockSensors(shock);
+        shock[dim + 2] = nuSensor;
+        return shock;
     }
 }

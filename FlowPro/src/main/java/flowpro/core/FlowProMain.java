@@ -1001,6 +1001,20 @@ public class FlowProMain {
             }
         }
 
+        // vertices which belong to no element (e.g. an unused vertex of the
+        // mesh generator) are not reachable and do not matter
+        boolean[] used = new boolean[nPoints];
+        for (int[] tp : TP) {
+            for (int p : tp) {
+                used[p] = true;
+            }
+        }
+        for (int i = 0; i < nPoints; i++) {
+            if (!used[i]) {
+                distance[i] = 0;
+            }
+        }
+
         for (int i = 0; i < nPoints; i++) {
             if (Double.isInfinite(distance[i])) {
                 LOG.warn("distance function could not be computed for some vertices, "

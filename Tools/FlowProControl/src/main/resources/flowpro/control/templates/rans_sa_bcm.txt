@@ -39,7 +39,7 @@ xi1 = 0.002
 xi2 = 0.02
 
 %%% Spalart-Allmaras model
-vtIn = 0.1   % SA variable nu~/nu at the inlet - keep it small (laminar oncoming flow)
+vtIn = 0.1   % SA variable nu~/nu at the inlet - keep it small: 0.1 for bypass transition (high Tu), 0.01-0.025 for natural transition (low Tu)
 sigma = 0.6667
 cb1 = 0.1355
 cb2 = 0.622
