@@ -155,10 +155,11 @@ wall: `python FlowPro/simulations/skills/make_plate.py <geom>/mesh 45 2e-5` (12+
 
 * **Start with a fixed CFL.** The adaptive CFL from the first step (CFL 1 → 31 in 9 steps) blows up at step ~10: the
   boundary layer is only 2–3 cells thick, the shear S ~ 7000 makes the k and ω sources stiff (time scale ~5e−4 < dt) and
-  one Newton iteration per step oscillates ω̃ by ±85 at the edge of the young layer. Compressible: `CFL = 5` for 100 steps,
-  then `continueComputation = true`, `CFL = 0` (`maxCFL = 1000`); SST reached residual 3e−5 after ~1100 steps (t ≈ 12,
-  ~20 min, 6 threads) and then stagnated at 1e−5–8e−5 with c_f unchanged. Incompressible: staged CFL 5 / 50 / 500
-  (40 / 100 / 1500 steps, `umfpack`), residual 1e−7 after ~400 steps of the last stage.
+  one Newton iteration per step oscillates ω̃ by ±85 at the edge of the young layer. Use staged fixed CFL in both cases:
+  compressible 5 / 50 / 500 (100 / 200 / 2000 steps, residual 2e−6 at t ≈ 28, ~28 min with 4 threads); incompressible
+  5 / 50 / 500 (40 / 100 / 1500 steps, `umfpack`), residual 1e−7 after ~400 steps of the last stage. The compressible
+  start "CFL 5, then `continueComputation = true`, `CFL = 0`" stalls at CFL ≈ 5 with residual ~7e−3 (also without the
+  bounds below), the adaptive CFL from the very first step reached 3e−5 and stagnated.
 * `omWallFactor = 100` instead of 10: incompressible SST c_f changed by less than 0.3 % (0.00339 at x = 0.97 in both),
   the wall value is not critical at y⁺ ≈ 0.8. The compressible run with 100 and the adaptive CFL stayed at CFL ≈ 4 with
   a growing residual (stopped after 1000 steps) – keep the default 10.
@@ -175,7 +176,48 @@ c_f (`scripts/plate_cf.py`, compressible `--U 0.2357`, incompressible `--U 1`), 
 SST is 0–2.5 % below SA on the same mesh, as on the NASA TMR plate 2DZP (SST ~3 % below SA), so the ~10 % deficit of
 both against the correlations is the p = 1 discretisation, not the model. Wilcox 2006 gives 8–11 % more than SST (TMR:
 ~6 %; the rest is probably its known sensitivity to the free stream ω). Compressible and incompressible agree within
-1.5–2 %. The peak μ_t/μ at x = 1 is 58 (Clauser estimate 0.0168 U δ*/ν ≈ 50).
+1.5–2 %. The peak μ_t/μ at x = 1 is 58 (Clauser estimate 0.0168 U δ*/ν ≈ 50). The table is the model of 4b0e79b;
+the bound `gradOmegaLimit = 1` (below) raises c_f by 1.2–1.5 % (incompressible 0.00343, compressible 0.00337 at x = 0.97).
+
+## k-ω on coarse walls, y⁺ ≈ 13 (plate13)
+
+Plate of the k-ω verification with first cell 3e−4 (`make_plate.py <dir> 30 3e-4`, 1,860 quads), incompressible SST,
+Re = 10⁶/m, staged CFL 5 / 50 / 500 (`FlowPro/simulations/skills/plate13`, cases `sst_g1`, `g_*`, `t_*`, `a6_*`).
+The cascade (cascade13t) has this wall resolution. **The fixes below work on the plate, not on the cascade** (last bullet).
+Full record: `ModuleProjects/Equations/IncompressibleFlow/KOmega_SST_findings.md`.
+
+* **Without bounds** the ω̃ = ln ω equation diverges at t ≈ 0.04 (independent of CFL 5 / 1 / 0.5, i.e. not a time step
+  problem): at the edge of the under-resolved layer the source (ν + σ_ω ν_t)|∇ω̃|² is ~100× the destruction βω (in the
+  exact solution 2/3 in the viscous sublayer, 0.34 in the log layer). `gradOmegaLimit = 1` (default) bounds it smoothly,
+  x/(1 + (x/L)⁸)^(1/8) with L = βω; a sharp min/max gave two-step residual cycles at CFL 500.
+* With the bound plate13 converges to < 1e−6 in ~160 steps (7 min) for `tuIn` 1 and 5, `mutRatioIn` 1–100,
+  `omWallFactor` 10 and 100, Wilcox 2006. c_f (momentum integral) 0.00369 at x = 0.97, +9 % vs. the y⁺ 0.8 plate;
+  ν_t/ν at the first node 2.9, peak 65.
+* **Low free stream turbulence (`tuIn` ≤ 0.5) still diverges** at t ≈ 0.05: k is produced at the leading edge (400 × k∞),
+  undershoots to k < 0 at the layer edge and its spurious gradient makes the cross diffusion ∇k·∇ω̃/ω (small ω∞)
+  drive ω̃ below the free stream value. Remedy: artificial viscosity on k and ω̃ only, `dampInnerTol = 1`,
+  `dampInnerCoef = 0, 0, 0, ν, ν` (ν = 1/Re in solver units; the k-ω models keep their own sensors for k and ω̃):
+  `tuIn = 0.5` converges, c_f −1 %. Coefficient 10 ν also stabilises `tuIn = 0.2` and `omWallFactor = 1` but lowers
+  c_f by 7 % (100 ν: −30 %). `tuIn = 0.1` failed with every tested remedy. Not tested for the compressible model.
+* Tried without success: bound of the cross diffusion (`crossDiffusionLimit`, default 0; symmetric 1 raised the
+  compressible y⁺ 0.8 c_f by 5–11 %, 3 and 5 did not stabilise `tuIn = 0.1`, the negative side only cycled), Kato–Launder
+  production, extra diffusion of k only where k < 0, limiting Δω̃ (the instability is not in the time step).
+* **SA on this mesh is no reference:** SA on plate13 gives c_f 0.0104 at x = 0.97 (+176 % vs. White, momentum integral),
+  ν_t/ν = 16 at the first node instead of ~1.5. `scripts/plate_cf.py` (ν ∂u/∂y in the first cell) is misleading at
+  y⁺ ≫ 1: most of the wall shear goes through the interior penalty `c_IP (W_L − W_R)`, `c_IP = penalty`, which is not
+  scaled by the viscosity (DGpureIncompressible). Use the momentum integral cf/2 = dθ/dx + (2 + H) θ/U_e dU_e/dx
+  instead, `scripts/plate_momentum_cf.py OUT_D1` (it agrees with ∂u/∂y on the y⁺ 0.8 plate).
+* **The cascade is not solved.** cascade13t with `tuIn = 0.5`, `gradOmegaLimit = 1` and the artificial viscosity ν on k
+  and ω̃ (40 steps, CFL 5): at 14 m/s the residual jumps to 861 (step 19), falls to 0.63 and grows again to 1.07 at the
+  end; at 30 m/s it blows up at step 34 (without the fixes at step 21). k-ω was not run on a cascade mesh with y⁺ ≈ 1.
+
+## Near-wall resolution check of SA in a cascade (y⁺ 13 vs. 1.6)
+
+Incompressible SA (`vtIn = 0.1`), cascade of NACA 0010 blades at Re = 1.3e5 (20 m/s), one blade pitching by 1°, p = 1. The
+first cell was reduced from 2e−3 c (y⁺ 12.8) to 2e−4 c (mean y⁺ 1.6, maximum 4.2). The mean moment changed by only 2 %,
+but the unsteady response changed more: the own-blade damping by −16 %, the damping at single interblade phase angles by
+−26 to +3 %. Steady forces that hardly change are therefore no evidence that the mesh is fine enough for unsteady
+coefficients. Only one model, one velocity and one refinement were tested, so it is not shown that y⁺ 1.6 is converged.
 
 ## Verification – bypass transition, ERCOFTAC T3A (SA-BCM)
 

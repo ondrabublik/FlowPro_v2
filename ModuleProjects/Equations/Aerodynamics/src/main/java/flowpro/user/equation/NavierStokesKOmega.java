@@ -50,6 +50,10 @@ public class NavierStokesKOmega extends Aerodynamics {
     protected double kIn;
     protected double omIn;
     protected double omWallFactor;
+    // bounds of the gradient sources of the w~ equation relative to the destruction
+    // beta rho omega (0 = off): (mu + sigma_w mu_t)|grad w~|^2 and the cross diffusion CD/omega
+    protected double gradOmegaLimit;
+    protected double crossDiffusionLimit;
 
     // viscosity law: Sutherland when SuthConst is given, otherwise constant
     protected boolean isSutherland;
@@ -98,6 +102,8 @@ public class NavierStokesKOmega extends Aerodynamics {
         gamma2 = beta2 / betaStar - sw2 * kappaK * kappaK / Math.sqrt(betaStar);
         Prt = getOpt(props, "Prt", 0.9);
         omWallFactor = getOpt(props, "omWallFactor", 10);
+        gradOmegaLimit = getOpt(props, "gradOmegaLimit", 1);
+        crossDiffusionLimit = getOpt(props, "crossDiffusionLimit", 0);
 
         isSutherland = props.containsKey("SuthConst");
         if (isSutherland) {
@@ -461,8 +467,8 @@ public class NavierStokesKOmega extends Aerodynamics {
                 // gamma rho / mu_t P / omega, mu_t = rho k / omT
                 t.srcW = gam * rho * (S2 - 2.0 / 3 * omT * div) / om
                         - beta * rho * om
-                        + t.diffW * ww
-                        + 2 * (1 - F1) * rho * sw2 * kw / om;
+                        + gradOmegaSource(t.diffW * ww, beta * rho * om)
+                        + crossDiffusionSource(2 * (1 - F1) * rho * sw2 * kw / om, beta * rho * om);
             }
         } else { // Wilcox 2006
             double omT = Math.max(om, wClim * Math.sqrt(S2 / betaStar));
@@ -496,8 +502,8 @@ public class NavierStokesKOmega extends Aerodynamics {
                 // alpha omega/k P / omega
                 t.srcW = wAlpha * rho * (S2 / omT - 2.0 / 3 * div)
                         - wBeta0 * fBeta * rho * om
-                        + t.diffW * ww
-                        + sd * rho * kw / om;
+                        + gradOmegaSource(t.diffW * ww, wBeta0 * fBeta * rho * om)
+                        + crossDiffusionSource(sd * rho * kw / om, wBeta0 * fBeta * rho * om);
             }
         }
         return t;
@@ -516,6 +522,54 @@ public class NavierStokesKOmega extends Aerodynamics {
             return Math.max(lam, -div / 3);
         }
         return Math.sqrt(S2 / 3);
+    }
+
+    /**
+     * Cross diffusion of the w~ equation, CD/omega ~ grad k . grad w~ / omega,
+     * bounded in both signs by crossDiffusionLimit * destruction (0 = off).
+     * The factor 1/omega makes it grow as exp(-w~): above an under-resolved
+     * boundary layer (S ~ 0, so the realizable bound 3 lambda_max does not act)
+     * a negative cross diffusion pushed w~ down to ~ -30 on the y+ = 13 plate.
+     * On the resolved y+ = 0.8 plate the ratio to the destruction stays within
+     * -3.0 ... 2.5 (bound 1 raised c_f of the compressible plate by 5-11 %).
+     */
+    protected double crossDiffusionSource(double cd, double destruction) {
+        if (crossDiffusionLimit > 0) {
+            return softBound(cd, crossDiffusionLimit * destruction);
+        }
+        return cd;
+    }
+
+    /**
+     * Source (mu + sigma_w mu_t)|grad w~|^2 of the w~ = ln(omega) equation,
+     * bounded by gradOmegaLimit * destruction. In the exact solution the ratio
+     * to the destruction beta rho omega is 2/3 in the viscous sublayer
+     * (omega = 6 nu/(beta y^2)) and about 0.34 in the log layer, so the bound
+     * 1 is inactive where the boundary layer is resolved. Where the wall
+     * value of w~ falls steeply across an under-resolved cell (y+ >> 1) the
+     * term is two orders above the destruction and made w~ run away.
+     */
+    protected double gradOmegaSource(double gradTerm, double destruction) {
+        if (gradOmegaLimit > 0) {
+            return softBound(gradTerm, gradOmegaLimit * destruction);
+        }
+        return gradTerm;
+    }
+
+    /**
+     * Smooth bound x / (1 + (x/L)^8)^(1/8): tends to +-L for |x| >> L and
+     * changes x by less than 0.5 % for |x| <= 2/3 L. A sharp min/max made
+     * the Newton iterations at CFL 500 jump between the two branches (a
+     * two-step cycle of the residual on the y+ = 13 plate).
+     */
+    static double softBound(double x, double L) {
+        if (!(L > 0)) {
+            return 0;
+        }
+        double r = x / L;
+        double r2 = r * r;
+        double r4 = r2 * r2;
+        return x / Math.pow(1 + r4 * r4, 0.125);
     }
 
     /** velocity gradient J[dim*i + j] = du_i/dx_j from the conservative variables */
@@ -680,6 +734,20 @@ public class NavierStokesKOmega extends Aerodynamics {
             default:
                 return super.getResults(W, dW, X, name);
         }
+    }
+
+    /**
+     * The mean flow equations use the sensor of the density (as Aerodynamics),
+     * rho k and rho w~ keep their own sensors, so that the artificial
+     * viscosity can act on the turbulence equations only
+     * (dampInnerTol = 1, dampInnerCoef = 0, 0, 0, 0, c, c).
+     */
+    @Override
+    public double[] combineShockSensors(double[] shock) {
+        for (int m = 1; m <= dim + 1; m++) {
+            shock[m] = shock[0];
+        }
+        return shock;
     }
 
     @Override

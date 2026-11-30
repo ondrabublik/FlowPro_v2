@@ -21,6 +21,12 @@ mutRatioIn = 10   % free stream eddy viscosity ratio nu_t / nu
 %kIn =            % or k and omega of the free stream directly (solver units, instead of tuIn, mutRatioIn)
 %omIn =
 omWallFactor = 10 % wall omega = omWallFactor * 6 nu / (beta1 y1^2), y1 = first cell height
+gradOmegaLimit = 1      % bound of (nu + sigma nu_t)|grad w~|^2 by beta omega (w~ = ln omega); needed for y+ >> 1, 0 = off
+%crossDiffusionLimit = 0 % bound of the cross diffusion by beta omega, 0 = off (bounds >= 1 changed c_f by 2-11 %)
+%%% coarse walls (y+ ~ 10-15) with a low free stream turbulence (tuIn <= 0.5): artificial viscosity
+%%% on k and w~ only, coefficient = nu in solver units (1/reynolds); stabilised tuIn = 0.5 at y+ 13, c_f -1 %
+%dampInnerTol = 1
+%dampInnerCoef = 0, 0, 0, 1e-6, 1e-6
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %%% numerical parameters %%%
