@@ -40,6 +40,7 @@ public class DGiso extends Element {
     }
 
     public void initMethod(FlowProProperties props) throws IOException {
+        rejectPenaltyCoef(props);
         computeOrderTruncationMatrix();
         
         // damping

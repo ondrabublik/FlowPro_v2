@@ -41,6 +41,7 @@ public class Parameters implements Serializable {
     public final int nThreads;      // pocet vlaken
     public final int newtonIters;   // pocet vnitrnich iteraci    
     public final double newtonIterTol;
+    public final double newtonRelax; // the Newton update is multiplied by this factor (1 = undamped)
     public final double meshScale; // mesh scale
     public final double lRef; // reference length
     public final boolean[] scaleDims; // dimensions to scale
@@ -230,6 +231,10 @@ public class Parameters implements Serializable {
                 newtonIterTol = props.getDouble("newtonIterTol");
             } else {
                 newtonIterTol = 1e-4;
+            }
+            newtonRelax = has("newtonRelax") ? props.getDouble("newtonRelax") : 1;
+            if (!(newtonRelax > 0 && newtonRelax <= 1)) {
+                throw new IOException("newtonRelax must be in (0, 1]");
             }
 
             // domain transformation object

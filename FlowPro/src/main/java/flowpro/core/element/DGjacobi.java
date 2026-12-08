@@ -5,6 +5,7 @@
  */
 package flowpro.core.element;
 
+import flowpro.api.FlowProProperties;
 import flowpro.api.Mat;
 import flowpro.core.Mesh;
 import flowpro.core.curvedBoundary.FaceCurvature;
@@ -27,6 +28,13 @@ public class DGjacobi extends DG {
         super.set(index, vertices, Uinit, wallDistance, externalField, TT, TP, TEale, TEshift, shift, fCurv, blendFun, initW, mesh, elemType);
     }
     
+    // the Jacobi matrix of this method assumes the same penalty of all the equations
+    @Override
+    public void initMethod(FlowProProperties props) throws IOException {
+        rejectPenaltyCoef(props);
+        super.initMethod(props);
+    }
+
     public void initMethod() throws IOException {
         super.initMethod(par.props);
     }

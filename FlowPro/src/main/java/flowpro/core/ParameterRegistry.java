@@ -96,6 +96,7 @@ public final class ParameterRegistry {
         // nonlinear and linear solver
         add("newtonIters", Type.INT, null, "solver", "maximal number of Newton (inner) iterations in one time step");
         add("newtonIterTol", Type.DOUBLE, "1e-4", "solver", "tolerance of the Newton iterations (L2 norm of the residuum of the time step related to the one before the first iteration)");
+        add("newtonRelax", Type.DOUBLE, "1", "solver", "damping of the Newton update, W += newtonRelax * dW, in (0, 1] (1 = undamped)");
         add("linearSolver", Type.ENUM, null, "solver", "linear solver", names(LinearSolver.LinearSolverType.values()));
         add("preconditioner", Type.ENUM, null, "solver", "preconditioner of the linear solver",
                 names(Preconditioner.PreconditionerType.values()));
@@ -113,7 +114,13 @@ public final class ParameterRegistry {
         add("dampInnerTol", Type.DOUBLE, "0", "stabilisation", "tolerance of the inner (equation-wise) damping");
         add("dampInnerCoef", Type.DOUBLE_ARRAY, "", "stabilisation", "coefficients of the inner damping (one or one per equation)");
         add("penalty", Type.DOUBLE, "0", "stabilisation", "interior penalty constant");
+        add("penaltyCoef", Type.DOUBLE_ARRAY, "", "stabilisation", "factors of penalty of the individual equations, "
+                + "default 1 (DG, DGpure and DGpureIncompressible)");
         add("beta0", Type.DOUBLE, "2", "stabilisation", "constant of the direct discontinuous Galerkin method");
+        add("p0Gradient", Type.BOOLEAN, "false", "stabilisation", "order = 1 of DGpureIncompressible: viscous flux from "
+                + "the jump (W_R - W_L) / dL and Green-Gauss gradient in the source term (false = both without gradient)");
+        add("p0Production", Type.BOOLEAN, "false", "stabilisation", "p0Gradient, elements at the wall: turbulent "
+                + "production from the momentum fluxes through the inner faces (incompressible k-omega model)");
         add("FVMlimiter", Type.ENUM, "none", "stabilisation", "reconstruction limiter for order = 1 "
                 + "(none = first order, noLimiter = unlimited reconstruction)", "none", "noLimiter", "barth", "venka");
         add("venkatakrishnanK", Type.DOUBLE, "1", "stabilisation", "constant K of the Venkatakrishnan limiter, "

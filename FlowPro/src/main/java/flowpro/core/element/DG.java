@@ -79,6 +79,7 @@ public class DG extends Element {
         } else {
             penalty = 0;
         }
+        penaltyCoef = readPenaltyCoef(props);
 
         if (props.containsKey("beta0")) {
             beta0 = props.getDouble("beta0");
@@ -444,9 +445,9 @@ public class DG extends Element {
                     if (eqn.isDiffusive()) {
                         K[nBasis * m + j] += jwb * fvn[m];
                         if (TT[k] > -1) {
-                            K[nBasis * m + j] -= c_IP * jwb * (WL[m] - WR[m]);
+                            K[nBasis * m + j] -= c_IP * penaltyCoef[m] * jwb * (WL[m] - WR[m]);
                         } else if (eqn.isIPFace(TT[k])) {
-                            K[nBasis * m + j] -= c_IP * jwb * (WL[m] - WR[m]);
+                            K[nBasis * m + j] -= c_IP * penaltyCoef[m] * jwb * (WL[m] - WR[m]);
                         }
                     }
                 }
@@ -460,7 +461,7 @@ public class DG extends Element {
                         }
                         if (eqn.isDiffusive()) {
                             KR[nRBasis * m + j] += jwb * fvn[m];
-                            KR[nRBasis * m + j] -= c_IP * jwb * (WL[m] - WR[m]);
+                            KR[nRBasis * m + j] -= c_IP * penaltyCoef[m] * jwb * (WL[m] - WR[m]);
                         }
                     }
                 }
