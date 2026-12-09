@@ -1,5 +1,6 @@
 package flowpro.core;
 
+import flowpro.api.ElementData;
 import flowpro.api.Equation;
 import flowpro.api.FlowProProperties;
 import flowpro.api.Mat;
@@ -9,6 +10,7 @@ import flowpro.core.curvedBoundary.CurvedBoundary;
 import flowpro.core.curvedBoundary.FaceCurvature;
 import flowpro.core.elementType.ElementType;
 import static flowpro.core.elementType.ElementType.firstDigit;
+import flowpro.core.quadrature.Quadrature;
 import flowpro.core.transformation.Transformation;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -252,6 +254,12 @@ public class ResultsPlot {
             System.out.println("Results file not found: " + ex);
         }
 
+        // wall distance for the models whose results depend on it
+        double[] wallDistance = null;
+        if (new File(meshPath + "wallDistance.txt").isFile()) {
+            wallDistance = Mat.loadDoubleArray(meshPath + "wallDistance.txt");
+        }
+
         if (precision < 2) {
             if (precision == 0) { // only copy center value
                 System.out.println("Warning: derivatives dW/dxi are supported only with -p option and for order higher then 1!");
@@ -260,7 +268,8 @@ public class ResultsPlot {
             int listSize = names.size();
             for (int s = 0; s < listSize; s++) {
                 String variableName = names.pop();
-                double[] value = eqn.getResults(W[0], new double[eqn.nEqs() * dim], new double[dim], variableName);
+                double[] value = eqn.getResults(W[0], new double[eqn.nEqs() * dim], new double[dim], variableName,
+                        elementData(wallDistance, TP[0], null));
                 double[][] result;
                 if (value.length == 1) {
                     result = new double[PXY.length][1]; // scalar
@@ -277,7 +286,8 @@ public class ResultsPlot {
                             }
                             XCenter[d] /= TP[i].length;
                         }
-                        value = eqn.getResults(W[i], new double[eqn.nEqs() * dim], XCenter, variableName);
+                        value = eqn.getResults(W[i], new double[eqn.nEqs() * dim], XCenter, variableName,
+                                elementData(wallDistance, TP[i], null));
                         for (int j = 0; j < TP[i].length; j++) {
                             for (int k = 0; k < value.length; k++) {
                                 result[TP[i][j]][k] += value[k];
@@ -327,7 +337,8 @@ public class ResultsPlot {
                                     }
                                 }
                             }
-                            value = eqn.getResults(Wpoint, dWpoint, vertices[j], variableName);
+                            value = eqn.getResults(Wpoint, dWpoint, vertices[j], variableName,
+                                    elementData(wallDistance, TP[i], unitVector(TP[i].length, j)));
                             for (int k = 0; k < value.length; k++) {
                                 result[TP[i][j]][k] += value[k];
                             }
@@ -384,7 +395,8 @@ public class ResultsPlot {
                 System.out.println();
                 System.out.println(variableName);
                 System.out.println("|        |");
-                double[] value = result(eqn, W[0], new double[eqn.nEqs() * dim], new double[dim], variableName);
+                double[] value = result(eqn, W[0], new double[eqn.nEqs() * dim], new double[dim], variableName,
+                        elementData(wallDistance, TP[0], null));
                 for (int i = 0; i < TP.length; i++) {
                     double[][] vertices = new double[TP[i].length][dim];
                     for (int j = 0; j < TP[i].length; j++) {
@@ -406,6 +418,7 @@ public class ResultsPlot {
                     double[][] xCoords = transform.getX(triLoc.xiCoord);
                     double[][][] dXiBasis = basis.getDerBasisXi(triLoc.xiCoord, dim);
                     double[][][] dXBasis = transform.transformBasis(triLoc.xiCoord, dXiBasis);
+                    double[][] interpolant = transform.getInterpolant(new PointSet(triLoc.xiCoord));
                     double[][] values = new double[xCoords.length][value.length];
                     int nEqs = eqn.nEqs();
                     for (int j = 0; j < xCoords.length; j++) {
@@ -419,7 +432,8 @@ public class ResultsPlot {
                                 }
                             }
                         }
-                        values[j] = result(eqn, Wpoint, dWpoint, xCoords[j], variableName);
+                        values[j] = result(eqn, Wpoint, dWpoint, xCoords[j], variableName,
+                                elementData(wallDistance, TP[i], interpolant[j]));
                     }
                     resCol.add(i, xCoords, triLoc.TP, values, triLoc.localType);
 
@@ -594,14 +608,54 @@ public class ResultsPlot {
      * the other names are evaluated by the model (Equation.getResults, the
      * names of parameter results).
      */
-    static double[] result(Equation eqn, double[] W, double[] dW, double[] X, String name) {
+    static double[] result(Equation eqn, double[] W, double[] dW, double[] X, String name, ElementData elemData) {
         if (name.matches("W[0-9]+")) {
             int m = Integer.parseInt(name.substring(1));
             if (m < W.length) {
                 return new double[]{W[m]};
             }
         }
-        return eqn.getResults(W, dW, X, name);
+        return eqn.getResults(W, dW, X, name, elemData);
+    }
+
+    /**
+     * Element data with the wall distance for Equation.getResults.
+     *
+     * @param wallDistance wall distance of the mesh vertices, null = not known
+     * @param vertices indexes of the vertices of the element
+     * @param interpolant weights of the vertices, null = centre of the element
+     */
+    private ElementData elementData(double[] wallDistance, int[] vertices, double[] interpolant) {
+        ElementData elemData = new ElementData(dim);
+        if (wallDistance != null) {
+            for (int j = 0; j < vertices.length; j++) {
+                double w = interpolant == null ? 1.0 / vertices.length : interpolant[j];
+                elemData.currentWallDistance += w * wallDistance[vertices[j]];
+                elemData.elemWallDistance = Math.max(elemData.elemWallDistance, wallDistance[vertices[j]]);
+            }
+        }
+        return elemData;
+    }
+
+    private static double[] unitVector(int n, int j) {
+        double[] e = new double[n];
+        e[j] = 1;
+        return e;
+    }
+
+    /** points in the reference element (argument of Transformation.getInterpolant) */
+    private static class PointSet extends Quadrature {
+
+        PointSet(double[][] xi) {
+            dimension = xi[0].length;
+            nPoints = xi.length;
+            coords = xi;
+        }
+
+        @Override
+        public double[][] getCoords() {
+            return coords;
+        }
     }
 
     class LocalElementSubdivision {

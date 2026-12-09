@@ -46,7 +46,9 @@ public abstract class Element implements Serializable {
     public TimeIntegrationElement ti;
 
     /* constants */
-    public double c_IP;  // ???
+    public double c_IP;  // interior penalty constant (0 for order 1)
+    // factors of c_IP of the individual equations (parameter penaltyCoef, default 1)
+    protected double[] penaltyCoef;
     public double eps;  // ???
 
     /* geometry */
@@ -68,6 +70,7 @@ public abstract class Element implements Serializable {
     public double[] S;
     public double area;  // element area
     public double[] wallDistance; // vzdalennost od steny
+    public double[][] wallDistanceGradient; // gradient of the wall distance in the vertices (see Mesh)
     public double[] Xs;  // coordinates of element's midpoint
     public double[][] Xes; // coordinates of element's edge midpoint
     // size of element defined as 2 times the diameter of inscribed cyrcle
@@ -205,6 +208,37 @@ public abstract class Element implements Serializable {
     abstract public void limiter(boolean isFirstIter);
 
     /**
+     * Reads the optional parameter penaltyCoef, the factors of the interior
+     * penalty constant of the individual equations. Without it the penalty of
+     * all the equations is the same.
+     */
+    protected double[] readPenaltyCoef(FlowProProperties props) throws IOException {
+        double[] coef = new double[nEqs];
+        Arrays.fill(coef, 1);
+        if (props.containsKey("penaltyCoef")) {
+            coef = props.getDoubleArray("penaltyCoef");
+            if (coef.length != nEqs) {
+                throw new IOException("penaltyCoef must have one value for each of the " + nEqs
+                        + " equations, but it has " + coef.length);
+            }
+            for (double c : coef) {
+                if (!(c >= 0)) {
+                    throw new IOException("the values of penaltyCoef must not be negative");
+                }
+            }
+        }
+        return coef;
+    }
+
+    /** For the methods that do not support the equation-wise penalty. */
+    protected void rejectPenaltyCoef(FlowProProperties props) throws IOException {
+        if (props.containsKey("penaltyCoef")) {
+            throw new IOException("parameter penaltyCoef is not supported by the spatial method "
+                    + getClass().getSimpleName() + " (use DG, DGpure or DGpureIncompressible)");
+        }
+    }
+
+    /**
      * Called for all elements (in parallel) before the residua are evaluated,
      * while W of all elements is fixed; data that the neighbours read can be
      * prepared here (e.g. the gradient of the finite volume method).
@@ -268,11 +302,15 @@ public abstract class Element implements Serializable {
         double[] u = new double[dim];
         double[] currentXi = new double[dim];
         elemData.currentWallDistance = 0;
+        Arrays.fill(elemData.wallDistanceGradient, 0);
         for (int j = 0; j < nVertices; j++) {
             for (int d = 0; d < dim; d++) {
                 u[d] += innerInterpolant[j] * U[j][d];
                 //elemData.currentX[d] += innerInterpolant[j] * vertices[j][d];
                 currentXi[d] += innerInterpolant[j] * transform.coordsXi[j][d];
+                if (wallDistanceGradient != null) {
+                    elemData.wallDistanceGradient[d] += innerInterpolant[j] * wallDistanceGradient[j][d];
+                }
             }
             elemData.currentWallDistance += innerInterpolant[j] * wallDistance[j];
         }
@@ -304,12 +342,16 @@ public abstract class Element implements Serializable {
         double[] u = new double[dim];
         double[] currentXi = new double[dim];
         elemData.currentWallDistance = 0;
+        Arrays.fill(elemData.wallDistanceGradient, 0);
         for (int j = 0; j < Int.faces[k].nVerticesEdge; j++) {
             for (int d = 0; d < dim; d++) {
                 u[d] += innerInterpolant[j] * U[edgeIndex[j]][d];
                 elemData.meshVelocity[d] = u[d];
                 //elemData.currentX[d] += innerInterpolant[j] * vertices[edgeIndex[j]][d];
                 currentXi[d] += innerInterpolant[j] * transform.coordsXi[edgeIndex[j]][d];
+                if (wallDistanceGradient != null) {
+                    elemData.wallDistanceGradient[d] += innerInterpolant[j] * wallDistanceGradient[edgeIndex[j]][d];
+                }
             }
             elemData.currentWallDistance += innerInterpolant[j] * wallDistance[edgeIndex[j]];
         }
@@ -335,8 +377,9 @@ public abstract class Element implements Serializable {
     }
 
     public void updateW(double[] x) {
+        double a = par.newtonRelax; // 1 * x is exact, so the default gives the undamped update bitwise
         for (int i = 0; i < nEqs * nBasis; i++) {
-            W[i] += x[gIndex[i]];
+            W[i] += a * x[gIndex[i]];
         }
     }
 

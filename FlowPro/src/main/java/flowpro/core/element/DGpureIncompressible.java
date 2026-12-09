@@ -22,6 +22,15 @@ public class DGpureIncompressible extends Element {
     public double penalty;    // interior penalty constant
     public double beta0;  // direct discontinuous constant 
 
+    // order 1: viscous flux from the jump and Green-Gauss gradient in the source term
+    private boolean p0Gradient;
+    // p0Gradient in the elements at the wall: turbulent production from the momentum fluxes
+    private boolean p0Production;
+    // p0Gradient: derivative of the source integral [m] with respect to the gradient
+    // [nEqs * d + j] and to the production [dim * nEqs] (only if wallProduction),
+    // computed in prepareResiduum and read by the neighbours
+    private volatile double[][] sourceDerivative;
+
     // artificial damping
     public double dampTol;   // tolerance pro pridavnou viskozitu
     public double dampInnerTol; // tolerance pro pridavnou viskozitu uvnitr
@@ -60,6 +69,12 @@ public class DGpureIncompressible extends Element {
             penalty = props.getDouble("penalty");
         } else {
             penalty = 0;
+        }
+        penaltyCoef = readPenaltyCoef(props);
+        p0Gradient = props.containsKey("p0Gradient") && props.getBoolean("p0Gradient");
+        p0Production = props.containsKey("p0Production") && props.getBoolean("p0Production");
+        if (p0Production && !p0Gradient) {
+            throw new IOException("p0Production needs p0Gradient = true");
         }
 
         if (props.containsKey("beta0")) {
@@ -108,6 +123,9 @@ public class DGpureIncompressible extends Element {
         // vypocet toku hranici
         for (int k = 0; k < nFaces; k++) { // opakovani pres jednotlive steny
             residuumWall(k, V, K, KR[k]);
+            if (p0Gradient && KR[k] != null) {
+                addNeighbourSource(k, V, KR[k]);
+            }
         }
 
         // the volume fluxes vanish for piecewise constant elements (order 1), but the
@@ -118,6 +136,9 @@ public class DGpureIncompressible extends Element {
             double[][] f = null;
             double[][] fv = null;
             double[] product = null;
+            // before the loop, it fills elemData
+            double[] gradient = p0Gradient && !volumeFluxes ? greenGaussGradient(V) : null;
+            double production = wallProduction() ? momentumProduction(V) : Double.NaN;
 
             for (int p = 0; p < Int.nIntVolume; p++) {
                 double[] base = Int.basisVolume[p];
@@ -158,7 +179,7 @@ public class DGpureIncompressible extends Element {
                 }
                 // production
                 if (eqn.isSourcePresent()) {
-                    product = eqn.sourceTerm(WInt, dWInt, elemData);
+                    product = sourceTerm(WInt, gradient != null ? gradient.clone() : dWInt, production);
                 }
 
                 for (int m = 0; m < nEqs; m++) {
@@ -195,6 +216,206 @@ public class DGpureIncompressible extends Element {
         }
     }
 
+    /**
+     * Green-Gauss gradient of W + V of an element of order 1, the face values are
+     * the averages with the neighbours or the boundary values. It is the
+     * piecewise constant case of the gradient with the lifted jumps.
+     */
+    private double[] greenGaussGradient(double[] V) {
+        double[] WL = new double[nEqs];
+        for (int m = 0; m < nEqs; m++) {
+            WL[m] = W[m] + V[m];
+        }
+        double[] gradient = new double[dim * nEqs];
+        for (int k = 0; k < nFaces; k++) {
+            double[] WFace;
+            if (TT[k] > -1) {
+                WFace = elems[TT[k]].calculateAvgW();
+                for (int m = 0; m < nEqs; m++) {
+                    WFace[m] = (WL[m] + WFace[m]) / 2;
+                }
+            } else {
+                interpolateVelocityAndFillElementDataObjectOnFace(k, Int.faces[k].interpolantFace[0], Int.faces[k].faceIndexes);
+                WFace = eqn.boundaryValue(WL, n[k][0], TT[k], elemData);
+            }
+            for (int m = 0; m < nEqs; m++) {
+                for (int d = 0; d < dim; d++) {
+                    gradient[nEqs * d + m] += S[k] * WFace[m] * n[k][0][d] / area;
+                }
+            }
+        }
+        return gradient;
+    }
+
+    /**
+     * True if the turbulent production is computed from the momentum fluxes,
+     * i.e. in the elements of order 1 at the wall (p0Production). There the
+     * gradient contains the jump to the wall. Multiplied by nu_t of the element
+     * it gives a production without any counterpart in the momentum equation,
+     * because the momentum flux on the wall is only viscous. The other elements
+     * use the gradient: the flux of the jumps dissipates also a rigid rotation.
+     */
+    private boolean wallProduction() {
+        if (p0Production && elemType.order == 1 && eqn.isSourcePresent()) {
+            for (int k = 0; k < nFaces; k++) {
+                if (TT[k] < 0 && eqn.isIPFace(TT[k])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Turbulent production per unit volume of an element of order 1: the power
+     * of the turbulent momentum fluxes of the inner faces on the jumps of the
+     * velocity, one half belongs to each of the two elements.
+     */
+    private double momentumProduction(double[] V) {
+        double power = 0;
+        for (int k = 0; k < nFaces; k++) {
+            if (TT[k] > -1) {
+                power += faceProduction(k, V) / 2;
+            }
+        }
+        return power / area;
+    }
+
+    // integral of eqn.faceProduction over an inner face (order 1)
+    private double faceProduction(int k, double[] V) {
+        double beta = par.order == 1 ? 1 : beta0; // as in residuumWall
+        double[] WR = elems[TT[k]].calculateAvgW();
+        double[] Wc = new double[nEqs];
+        double[] jump = new double[nEqs];
+        for (int m = 0; m < nEqs; m++) {
+            double WL = W[m] + V[m];
+            Wc[m] = (WL + WR[m]) / 2;
+            jump[m] = WR[m] - WL;
+        }
+        double integral = 0;
+        for (int p = 0; p < Int.faces[k].nIntEdge; p++) {
+            double dL = faceDistance(k, p);
+            double[] dWc = new double[dim * nEqs];
+            for (int m = 0; m < nEqs; m++) {
+                for (int d = 0; d < dim; d++) {
+                    dWc[nEqs * d + m] = beta * jump[m] / dL * n[k][p][d];
+                }
+            }
+            interpolateVelocityAndFillElementDataObjectOnFace(k, Int.faces[k].interpolantFace[p], Int.faces[k].faceIndexes);
+            integral += Int.faces[k].JacobianFace[p] * Int.faces[k].weightsFace[p]
+                    * eqn.faceProduction(Wc, dWc, jump, n[k][p], elemData);
+        }
+        return integral;
+    }
+
+    private double[] sourceTerm(double[] WInt, double[] dWInt, double production) {
+        return Double.isNaN(production) ? eqn.sourceTerm(WInt, dWInt, elemData)
+                : eqn.sourceTerm(WInt, dWInt, production, elemData);
+    }
+
+    @Override
+    public void prepareResiduum() {
+        if (p0Gradient && elemType.order == 1 && insideComputeDomain && eqn.isSourcePresent()) {
+            double[] gradient = greenGaussGradient(new double[nEqs]);
+            boolean wall = wallProduction();
+            double production = wall ? momentumProduction(new double[nEqs]) : Double.NaN;
+            double[] source = sourceIntegral(gradient, production);
+            double[][] derivative = new double[nEqs][dim * nEqs + (wall ? 1 : 0)];
+            if (wall) {
+                // the lower bound of the step is against the rounding errors
+                double h = 1e-6 * (1e-3 + production);
+                double[] perturbed = sourceIntegral(gradient, production + h);
+                for (int m = 0; m < nEqs; m++) {
+                    derivative[m][dim * nEqs] = (perturbed[m] - source[m]) / h;
+                }
+            }
+            for (int q = 0; q < gradient.length; q++) {
+                double value = gradient[q];
+                double h = 1e-6 * (1 + Math.abs(value));
+                gradient[q] = value + h;
+                double[] perturbed = sourceIntegral(gradient, production);
+                gradient[q] = value;
+                for (int m = 0; m < nEqs; m++) {
+                    derivative[m][q] = (perturbed[m] - source[m]) / h;
+                }
+            }
+            sourceDerivative = derivative;
+        }
+    }
+
+    @Override
+    public void releaseResiduum() {
+        sourceDerivative = null;
+    }
+
+    // integral of the source term of an element of order 1
+    private double[] sourceIntegral(double[] gradient, double production) {
+        double[] integral = new double[nEqs];
+        for (int p = 0; p < Int.nIntVolume; p++) {
+            interpolateVelocityAndFillElementDataObjectOnVolume(Int.interpolantVolume[p]);
+            double[] product = sourceTerm(W.clone(), gradient.clone(), production);
+            for (int m = 0; m < nEqs; m++) {
+                integral[m] += Int.JacobianVolume[p] * Int.weightsVolume[p] * product[m];
+            }
+        }
+        return integral;
+    }
+
+    /**
+     * Linearised change of the source term of the neighbour (order 1), whose
+     * gradient and production (wallProduction, only the term of the common
+     * face) depend on V of this element, for the Jacobi matrix. KR has the
+     * opposite sign than the residuum of the neighbour. It vanishes for V = 0.
+     */
+    private void addNeighbourSource(int k, double[] V, double[] KR) {
+        Element neighbour = elems[TT[k]];
+        if (elemType.order > 1 || !(neighbour instanceof DGpureIncompressible)) {
+            return;
+        }
+        double[][] derivative = ((DGpureIncompressible) neighbour).sourceDerivative;
+        if (derivative == null) { // neighbour of a higher order or outside of the domain
+            return;
+        }
+        boolean perturbed = false;
+        for (double value : V) {
+            perturbed |= value != 0;
+        }
+        if (perturbed && derivative[0].length > dim * nEqs) {
+            double change = (faceProduction(k, V) - faceProduction(k, new double[nEqs])) / 2 / neighbour.area;
+            for (int m = 1; m < nEqs; m++) {
+                KR[m] -= derivative[m][dim * nEqs] * change;
+            }
+        }
+        for (int m = 1; m < nEqs; m++) {
+            for (int j = 0; j < nEqs; j++) {
+                if (V[j] != 0) {
+                    for (int d = 0; d < dim; d++) {
+                        // the normal of the neighbour is -n, the face value contains V / 2
+                        KR[m] += derivative[m][nEqs * d + j] * S[k] * V[j] / 2 * n[k][0][d] / neighbour.area;
+                    }
+                }
+            }
+        }
+    }
+
+    // normal distance of the centres of the elements (for a boundary face of the
+    // centre of the element and the face)
+    private double faceDistance(int k, int p) {
+        double dL = 0;
+        for (int d = 0; d < dim; d++) {
+            if (TT[k] > -1) {
+                if (elems[TT[k]].insideComputeDomain) {
+                    dL += (Xs[d] - elems[TT[k]].Xs[d]) * n[k][p][d];
+                } else {
+                    dL += 2 * (Xs[d] - Xes[k][d]) * n[k][p][d];
+                }
+            } else {
+                dL += (Xs[d] - Xes[k][d]) * n[k][p][d];
+            }
+        }
+        return Math.abs(dL);
+    }
+
     // tato funkce vypocitava reziduum__________________________________________
     @Override
     public void residuumWall(int k, double[] V, double[] K, double[] KR) {
@@ -218,19 +439,7 @@ public class DGpureIncompressible extends Element {
                 dBaseRight = Int.faces[k].dXbasisFaceRight[p];
             }
 
-            double dL = 0;
-            for (int d = 0; d < dim; d++) {
-                if (TT[k] > -1) {
-                    if (elems[TT[k]].insideComputeDomain) {
-                        dL += (Xs[d] - elems[TT[k]].Xs[d]) * n[k][p][d];
-                    } else {
-                        dL += 2 * (Xs[d] - Xes[k][d]) * n[k][p][d];
-                    }
-                } else {
-                    dL += (Xs[d] - Xes[k][d]) * n[k][p][d];
-                }
-            }
-            dL = Math.abs(dL);
+            double dL = faceDistance(k, p);
 
             // interpolation of mesh velocity
             double[] u = interpolateVelocityAndFillElementDataObjectOnFace(k, innerInterpolant, edgeIndex);
@@ -292,7 +501,8 @@ public class DGpureIncompressible extends Element {
             if (eqn.isDiffusive()) {
                 // DDG
                 if (par.order == 1) {
-                    beta0 = 0;
+                    // the gradients vanish, the consistent two-point flux has beta0 = 1
+                    beta0 = p0Gradient ? 1 : 0;
                 }
                 double[] Wc = new double[nEqs];
                 double[] dWc = new double[nEqs * dim];
@@ -339,9 +549,9 @@ public class DGpureIncompressible extends Element {
                     if (eqn.isDiffusive() && m > 0) {
                         K[nBasis * m + j] += jwb * fvn[m];
                         if (TT[k] > -1) {
-                            K[nBasis * m + j] -= c_IP * jwb * (WL[m] - WR[m]);
+                            K[nBasis * m + j] -= c_IP * penaltyCoef[m] * jwb * (WL[m] - WR[m]);
                         } else if (eqn.isIPFace(TT[k])) {
-                            K[nBasis * m + j] -= c_IP * jwb * (WL[m] - WR[m]);
+                            K[nBasis * m + j] -= c_IP * penaltyCoef[m] * jwb * (WL[m] - WR[m]);
                             //System.out.println(u[1]);
                         }
                     }
@@ -360,7 +570,7 @@ public class DGpureIncompressible extends Element {
                         }
                         if (eqn.isDiffusive() && m > 0) {
                             KR[nRBasis * m + j] += jwb * fvn[m];
-                            KR[nRBasis * m + j] -= c_IP * jwb * (WL[m] - WR[m]);
+                            KR[nRBasis * m + j] -= c_IP * penaltyCoef[m] * jwb * (WL[m] - WR[m]);
                         }
                     }
                 }

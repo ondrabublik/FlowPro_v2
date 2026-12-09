@@ -218,6 +218,35 @@ first cell was reduced from 2e−3 c (y⁺ 12.8) to 2e−4 c (mean y⁺ 1.6, max
 but the unsteady response changed more: the own-blade damping by −16 %, the damping at single interblade phase angles by
 −26 to +3 %. Steady forces that hardly change are therefore no evidence that the mesh is fine enough for unsteady
 coefficients. Only one model, one velocity and one refinement were tested, so it is not shown that y⁺ 1.6 is converged.
+* **Experimental options, all off by default** (incompressible model, `KOmega_SST_findings.md` has the full table; none
+  meets all the criteria): `omegaForm = regularized` with `limitGradK = true` converges on plate13 without artificial
+  viscosity down to `tuIn = 0.2` (0.1 cycles), but c_f on the y⁺ 0.8 plate is 2.4 % low and the start-up fails on a finer
+  plate (y⁺ 0.4). `gradKWidth = 10` fixes `tuIn = 0.1` and that start-up, but fails for `mutRatioIn = 100`.
+  `penaltyCoef` (penalty per equation, also in the core for other models): 0.01 for k and ω̃ in the log form makes
+  `tuIn = 0.5` converge, but `mutRatioIn = 1` and Wilcox 2006 fail. A P0 start (`order = 1`, `p0Gradient = true`,
+  `convectiveFluxType = upwind`, then P1 from the P0 cell averages in `initW.txt`) makes `regularized`, alone or with
+  `limitGradK = true` and `gradKWidth = 10`, converge in all 11 plate cases in single runs, but only with k of the
+  initial condition limited to 0.01 U². On the y⁺ 0.4 plate, both fail for one of three start fields changed by 1e-8,
+  so this start is not robust. Without the limit, P1 fails in 4 cases; the trigger is a k peak of P0 at the leading edge
+  (the production in a coarse wall cell uses the velocity jump to the wall, the wall momentum flux is only viscous;
+  leaving the jump out of the sources removes the peak, but for SST with `tuIn = 0.1` P1 still does not converge). `p0Production = true`
+  (production in the P0 wall cells from the momentum fluxes) also removes the peak, but does not replace the limit: in
+  single runs 42 of 54 cases converge (43 with the limit), for `regularized` alone with `tuIn` 0.2 and 0.1 it is worse
+  (1 of 6 perturbed starts converges, 5 of 6 with the limit). Leave it off. Check a success or failure near the
+  stability limit with several slightly perturbed starts, a single run is not reliable. The failures on the
+  y⁺ 0.4 plate start where k is near zero or negative (free-stream cells in front of the plate, the first wall
+  cell behind the leading edge), often as an exact period-2 cycle of the residual; refining the flat cells
+  upstream does not remove them (`regularized` then stagnates in every run). The cause is probably a
+  non-smooth switch in the model together with the undamped Newton step. The period-2 cycle is the F1 collapse:
+  with max(k, 0) = 0 in arg1, F1 = 0 even at the wall; a floor kF1 = max(k, 1e-6 kIn) (option `kF1Floor`,
+  also part of `limitGradK`)
+  removes it. The remaining failures upstream at the symmetry line are not caused by the other switches of the
+  closure nor by the Lax-Friedrichs flux; damping the Newton update by 0.5 together with the floor converged
+  in 16 of 16 perturbed starts on plate04 and plate04x, damping without the floor ends in a period-4 cycle
+  (options `kF1Floor = true` and `newtonRelax = 0.5`, the latter a core option for all models; both off by
+  default, not tested with A, A10 or the compressible model). The
+  limit was tuned on these cases (0.02 fails in one and 0.05 in all three cases tried), a script applies it (it is not
+  an option), and c_f on the y⁺ 0.8 plate stays 2.1–2.4 % low. Do not use these options for production runs.
 
 ## Verification – bypass transition, ERCOFTAC T3A (SA-BCM)
 

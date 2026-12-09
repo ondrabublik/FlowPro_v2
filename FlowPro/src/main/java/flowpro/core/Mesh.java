@@ -3,6 +3,7 @@ package flowpro.core;
 import flowpro.core.meshDeformation.*;
 import flowpro.core.quadrature.QuadratureCentral;
 import flowpro.api.Equation;
+import flowpro.api.Mat;
 import flowpro.core.curvedBoundary.FaceCurvature;
 import flowpro.core.elementType.ElementType;
 import flowpro.api.SolutionMonitor;
@@ -143,6 +144,15 @@ public class Mesh implements Serializable {
 
             ElementType elemType = ElementType.elementTypeFactory(elemsType[i], elemOrder, volumeQuardatureOrder, faceQuardatureOrder);
             elems[i].set(i, vertices, meshVelocity, wallDistancee, externalFielde, TTe, TPe, TEalee, TEshifte, shift, fCurv[i], blendFunse, initW[i], this, elemType);
+        }
+
+        // gradient of the wall distance in the vertices of the elements
+        double[][] gradient = wallDistanceGradient(PXY, wallDistance, TP, eqn.dim());
+        for (int i = 0; i < nElems; i++) {
+            elems[i].wallDistanceGradient = new double[TP[i].length][];
+            for (int j = 0; j < TP[i].length; j++) {
+                elems[i].wallDistanceGradient[j] = gradient[TP[i][j]];
+            }
         }
 
         // seting elements position in domain (load and insideComputeDomain parts)
@@ -346,6 +356,70 @@ public class Mesh implements Serializable {
 
     public void updateTime(double dt) {
         t = t + dt;
+    }
+
+    /**
+     * Gradient of the wall distance in the mesh vertices. In every element the
+     * distance is fitted by a linear function (least squares), the directions
+     * of the gradients of the elements around a vertex are averaged and
+     * normalised to a unit vector. The vector is zero where the directions
+     * cancel out or the distance is not known (e.g. a mesh without walls).
+     */
+    static double[][] wallDistanceGradient(double[][] PXY, double[] wallDistance, int[][] TP, int dim) {
+        double[][] gradient = new double[PXY.length][dim];
+        for (int[] vertices : TP) {
+            double[] centre = new double[dim];
+            double meanDistance = 0;
+            for (int v : vertices) {
+                for (int d = 0; d < dim; d++) {
+                    centre[d] += PXY[v][d] / vertices.length;
+                }
+                meanDistance += wallDistance[v] / vertices.length;
+            }
+            if (!Double.isFinite(meanDistance)) {
+                continue;
+            }
+            double[][] A = new double[dim][dim];
+            double[] b = new double[dim];
+            for (int v : vertices) {
+                for (int d = 0; d < dim; d++) {
+                    for (int r = 0; r < dim; r++) {
+                        A[d][r] += (PXY[v][d] - centre[d]) * (PXY[v][r] - centre[r]);
+                    }
+                    b[d] += (PXY[v][d] - centre[d]) * (wallDistance[v] - meanDistance);
+                }
+            }
+            double[][] iA = Mat.invert(A);
+            double[] g = new double[dim];
+            for (int d = 0; d < dim; d++) {
+                for (int r = 0; r < dim; r++) {
+                    g[d] += iA[d][r] * b[r];
+                }
+            }
+            double norm = norm(g);
+            if (norm > 0 && Double.isFinite(norm)) {
+                for (int v : vertices) {
+                    for (int d = 0; d < dim; d++) {
+                        gradient[v][d] += g[d] / norm;
+                    }
+                }
+            }
+        }
+        for (double[] g : gradient) {
+            double norm = norm(g);
+            for (int d = 0; d < dim; d++) {
+                g[d] = norm > 1e-6 ? g[d] / norm : 0;
+            }
+        }
+        return gradient;
+    }
+
+    private static double norm(double[] a) {
+        double s = 0;
+        for (double x : a) {
+            s += x * x;
+        }
+        return Math.sqrt(s);
     }
 
     public enum SpatialMethodType {

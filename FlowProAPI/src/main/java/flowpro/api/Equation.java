@@ -90,6 +90,41 @@ public interface Equation extends Serializable {
     public boolean isSourcePresent();
     public double[] sourceTerm(double[] W, double[] dW, ElementData elemData);
     public double[] sourceTermJacobian(double[] W, double[] dW, ElementData elemData);
+
+    /**
+     * Power of the turbulent part of the momentum flux through an interface on
+     * the jump of the velocity (per unit area), i.e. the production of the
+     * turbulent energy that agrees with the numerical momentum flux. It does
+     * not depend on the orientation of the face. Only for models that support
+     * the parameter p0Production.
+     *
+     * @param W value on the face (as in numericalDiffusiveFlux)
+     * @param dW gradient on the face (as in numericalDiffusiveFlux)
+     * @param jump W_R - W_L
+     * @param n unit normal from L to R
+     * @param elemData
+     * @return production per unit area of the face
+     */
+    default double faceProduction(double[] W, double[] dW, double[] jump, double[] n, ElementData elemData) {
+        throw new UnsupportedOperationException("the model " + getClass().getSimpleName()
+                + " does not support the parameter p0Production");
+    }
+
+    /**
+     * Source term with a given production of the turbulent energy (see
+     * faceProduction).
+     *
+     * @param W
+     * @param dW
+     * @param production production of the turbulent energy per unit volume,
+     * before the limiters of the model
+     * @param elemData
+     * @return source term
+     */
+    default double[] sourceTerm(double[] W, double[] dW, double production, ElementData elemData) {
+        throw new UnsupportedOperationException("the model " + getClass().getSimpleName()
+                + " does not support the parameter p0Production");
+    }
     
     /**
      * Function compute max eigenvalue.
@@ -110,6 +145,16 @@ public interface Equation extends Serializable {
     public double[] getReferenceValues();
     
     public double[] getResults(double[] W, double[] dW, double[] X, String name);
+
+    /**
+     * Results of models that need more than the solution. The postprocessing
+     * fills in the wall distance (currentWallDistance, elemWallDistance) when
+     * the file wallDistance.txt exists, the other data are not set. The default
+     * implementation calls getResults without elemData.
+     */
+    default double[] getResults(double[] W, double[] dW, double[] X, String name, ElementData elemData) {
+        return getResults(W, dW, X, name);
+    }
     
     public double[] combineShockSensors(double[] shock);
 

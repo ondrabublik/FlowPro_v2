@@ -23,6 +23,17 @@ import java.util.Arrays;
  *
  * Wall: k = 0, omega = omWallFactor * 6 nu / (beta1 y1^2) (Menter), y1 = height
  * of the first cell.
+ *
+ * omegaForm = regularized: the last unknown is w^ = ln(omega) - g, where
+ * g = ln(omegaIn + 6 nu / (beta1 y^2)) contains the singular behaviour of
+ * omega at the wall (the idea of Tomboulides et al., Int. J. Heat Fluid Flow
+ * 72, 2018, here applied to ln(omega)). The wall condition is w^ = 0, it does
+ * not depend on the mesh. With |grad y| = 1 and lap y = 0 the viscous terms of g
+ * are nu (|grad g|^2 + lap g) = beta1 theta omega_v, omega_v = 6 nu / (beta1 y^2),
+ * theta = omega_v / (omegaIn + omega_v). Near the wall, they give together
+ * with the destruction beta1 omega_v (1 - exp(w^)), which drives w^ to zero.
+ * The turbulent flux sigma nu_t grad g stays in the diffusive flux. The
+ * solution files (W.txt, We.txt) of the two forms are not interchangeable.
  */
 public class IncompressibleNavierStokesKOmega implements Equation {
 
@@ -68,6 +79,16 @@ public class IncompressibleNavierStokesKOmega implements Equation {
     // beta rho omega (0 = off): (mu + sigma_w mu_t)|grad w~|^2 and the cross diffusion CD/omega
     protected double gradOmegaLimit;
     protected double crossDiffusionLimit;
+    // true: the last unknown is w^ = ln(omega) - g(y) (omegaForm = regularized)
+    protected boolean regularized;
+    // true: grad k of the limited k (zero for k < 0) in the cross diffusion and F1
+    protected boolean limitGradK;
+    // true: k in F1 at least 1e-6 kIn (also with limitGradK); otherwise F1 = 0 for k <= 0 even at the wall
+    protected boolean kF1Floor;
+    // true: the tangential velocity, k and w~ are upwinded (convectiveFluxType = upwind)
+    protected boolean upwind;
+    // the factor of grad k rises from 0 to 1 between k = 0 and gradKWidth * kIn
+    protected double gradKWidth;
 
     // SST constants (set 1 inner, set 2 outer)
     protected double a1 = 0.31, betaStar = 0.09, kappaK = 0.41;
@@ -166,8 +187,38 @@ public class IncompressibleNavierStokesKOmega implements Equation {
         gamma1 = beta1 / betaStar - sw1 * kappaK * kappaK / Math.sqrt(betaStar);
         gamma2 = beta2 / betaStar - sw2 * kappaK * kappaK / Math.sqrt(betaStar);
         omWallFactor = getOpt(props, "omWallFactor", 10);
+        String form = props.containsKey("omegaForm") ? props.getString("omegaForm") : "log";
+        switch (form.toLowerCase()) {
+            case "log":
+                regularized = false;
+                break;
+            case "regularized":
+                regularized = true;
+                break;
+            default:
+                throw new IOException("unknown omegaForm " + form + " (log or regularized)");
+        }
+        String fluxType = props.containsKey("convectiveFluxType")
+                ? props.getString("convectiveFluxType") : "laxFriedrichs";
+        switch (fluxType.toLowerCase()) {
+            case "laxfriedrichs":
+                upwind = false;
+                break;
+            case "upwind":
+                upwind = true;
+                break;
+            default:
+                throw new IOException("unknown convectiveFluxType " + fluxType + " (laxFriedrichs or upwind)");
+        }
+        // the regularized form does not use this bound
         gradOmegaLimit = getOpt(props, "gradOmegaLimit", 1);
         crossDiffusionLimit = getOpt(props, "crossDiffusionLimit", 0);
+        limitGradK = props.containsKey("limitGradK") && props.getBoolean("limitGradK");
+        kF1Floor = props.containsKey("kF1Floor") && props.getBoolean("kF1Floor");
+        gradKWidth = getOpt(props, "gradKWidth", 0.01);
+        if (!(gradKWidth > 0)) {
+            throw new IOException("gradKWidth must be positive");
+        }
 
         // inlet turbulence: either Tu [%] and nu_t/nu, or k and omega directly (solver units)
         if (props.containsKey("tuIn")) {
@@ -178,6 +229,9 @@ public class IncompressibleNavierStokesKOmega implements Equation {
         } else {
             kIn = props.getDouble("kIn");
             omIn = props.getDouble("omIn");
+        }
+        if (regularized && !(omIn > 0)) {
+            throw new IOException("omegaForm = regularized needs a positive omega at the inlet");
         }
         System.out.printf("k-omega %s: kIn = %.4e, omIn = %.4e, nu_t/nu = %.3e (solver units)%n",
                 variant == SST ? "SST-2003" : "Wilcox 2006", kIn, omIn, kIn / omIn * Re);
@@ -193,7 +247,8 @@ public class IncompressibleNavierStokesKOmega implements Equation {
         W[0] = pOut;
         System.arraycopy(VIn, 0, W, 1, dim);
         W[dim + 1] = kIn;
-        W[dim + 2] = Math.log(omIn);
+        // regularized: omega = omegaIn + 6 nu / (beta1 y^2)
+        W[dim + 2] = regularized ? 0 : Math.log(omIn);
         return W;
     }
 
@@ -227,6 +282,25 @@ public class IncompressibleNavierStokesKOmega implements Equation {
                 double[] fL = convectiveFlux(WL, n, elem);
                 double[] fR = convectiveFlux(WR, n, elem);
                 double maxEigenValue = Math.max(maxEigenvalue(WL, elem), maxEigenvalue(WR, elem));
+                if (upwind) {
+                    // Lax-Friedrichs only for the pressure and the normal velocity; in
+                    // the piecewise constant solution (order 1) of a shear layer its
+                    // dissipation |u| h / 2 of the other quantities is much larger than nu
+                    double un = 0;    // mean normal velocity relative to the mesh
+                    double jumpN = 0; // jump of the normal velocity
+                    for (int d = 0; d < dim; d++) {
+                        un += ((WL[d + 1] + WR[d + 1]) / 2 - elem.meshVelocity[d]) * n[d];
+                        jumpN += (WR[d + 1] - WL[d + 1]) * n[d];
+                    }
+                    un = Math.abs(un);
+                    for (int j = 0; j < nEqs; j++) {
+                        f[j] = (fL[j] + fR[j] - (j == 0 ? maxEigenValue : un) * (WR[j] - WL[j])) / 2;
+                    }
+                    for (int d = 0; d < dim; d++) {
+                        f[d + 1] -= (maxEigenValue - un) * jumpN * n[d] / 2;
+                    }
+                    break;
+                }
                 for (int j = 0; j < nEqs; j++) {
                     f[j] = (fL[j] + fR[j] - maxEigenValue * (WR[j] - WL[j])) / 2;
                 }
@@ -257,6 +331,49 @@ public class IncompressibleNavierStokesKOmega implements Equation {
         return false;
     }
 
+    /**
+     * Regularisation g(y) of ln(omega) at one point, zero for omegaForm = log.
+     */
+    protected class Regularisation {
+
+        double g;          // ln(omegaIn + omega_v)
+        final double[] dg; // grad g = -2 theta / y grad y
+        double dg2;        // |grad g|^2 for |grad y| = 1
+        double viscous;    // nu (|grad g|^2 + lap g) = beta1 theta omega_v
+
+        Regularisation(ElementData elem) {
+            dg = new double[dim];
+            if (!regularized) {
+                return;
+            }
+            // the floor acts only on the wall faces (y = 0)
+            double y = Math.max(Math.max(Math.abs(elem.currentWallDistance), 1e-3 * elem.elemWallDistance), D_MIN);
+            double beta = wallBeta();
+            double omv = 6 / (Re * beta * y * y);
+            double theta = omv / (omIn + omv);
+            g = Math.log(omIn + omv);
+            for (int d = 0; d < dim; d++) {
+                dg[d] = -2 * theta / y * elem.wallDistanceGradient[d];
+            }
+            dg2 = 4 * theta * theta / (y * y);
+            viscous = beta * theta * omv;
+        }
+
+        /** gradient of ln(omega) from the gradient of the unknown */
+        double[] total(double[] der) {
+            double[] sum = new double[dim];
+            for (int d = 0; d < dim; d++) {
+                sum[d] = der[d] + dg[d];
+            }
+            return sum;
+        }
+    }
+
+    /** beta in the viscous sublayer solution omega = 6 nu / (beta y^2) */
+    protected double wallBeta() {
+        return variant == SST ? beta1 : wBeta0;
+    }
+
     /** turbulence quantities at one point */
     protected static class Turb {
 
@@ -276,10 +393,12 @@ public class IncompressibleNavierStokesKOmega implements Equation {
      * @param kDer grad k
      * @param omtDer grad w~
      * @param D wall distance
+     * @param reg regularisation (w^ and its gradient are ln(omega) - g, see omtDer)
      * @param withSource evaluate the source terms
+     * @param production production of k before the limiter, NaN = nu_t S^2
      */
     protected Turb closure(double k, double omt, double[] J, double[] kDer, double[] omtDer, double D,
-            boolean withSource) {
+            Regularisation reg, boolean withSource, double production) {
         Turb t = new Turb();
         double nu = 1 / Re;
         double kb = Math.max(k, 0);
@@ -303,9 +422,21 @@ public class IncompressibleNavierStokesKOmega implements Equation {
         double om = Math.max(Math.exp(Math.min(Math.max(omt, OMT_MIN), OMT_MAX)), 3 * lamMax);
         double kw = 0;   // grad k . grad w~
         double ww = 0;   // |grad w~|^2
+        double wr = 0;   // regularized: |grad w^|^2 + 2 grad w^ . grad g
         for (int d = 0; d < dim; d++) {
             kw += kDer[d] * omtDer[d];
             ww += omtDer[d] * omtDer[d];
+            double der = omtDer[d] - reg.dg[d];
+            wr += der * (der + 2 * reg.dg[d]);
+        }
+        double kF1 = kb; // k in F1
+        if (limitGradK) {
+            kw *= positiveKFactor(k);
+        }
+        if (limitGradK || kF1Floor) {
+            // limit k -> 0+, otherwise F1 = 0 (and the full cross diffusion) for k <= 0 even at the wall;
+            // the switch between the two F1 branches causes period-2 cycles of the Newton iteration
+            kF1 = Math.max(kb, 1e-6 * kIn);
         }
 
         if (variant == SST) {
@@ -317,7 +448,7 @@ public class IncompressibleNavierStokesKOmega implements Equation {
 
             double CD = Math.max(2 * sw2 * kw, 1e-20);
             double arg1 = Math.min(Math.max(sk / (betaStar * om * D), 500 * nu / (D * D * om)),
-                    4 * sw2 * kb / (CD * D * D));
+                    4 * sw2 * kF1 / (CD * D * D));
             double F1 = Math.tanh(arg1 * arg1 * arg1 * arg1);
             double sigK = F1 * sk1 + (1 - F1) * sk2;
             double sigW = F1 * sw1 + (1 - F1) * sw2;
@@ -327,12 +458,14 @@ public class IncompressibleNavierStokesKOmega implements Equation {
             if (withSource) {
                 double beta = F1 * beta1 + (1 - F1) * beta2;
                 double gam = F1 * gamma1 + (1 - F1) * gamma2;
-                double Pk = Math.min(t.nut * S2, prodLimit * betaStar * om * kb);
+                double Pk = Math.min(Double.isNaN(production) ? t.nut * S2 : production,
+                        prodLimit * betaStar * om * kb);
                 t.srcK = Pk - betaStar * om * kb;
                 // gamma / nu_t P / omega = gamma S^2 / omega
                 t.srcW = gam * S2 / om
                         - beta * om
-                        + gradOmegaSource(t.diffW * ww, beta * om)
+                        + (regularized ? regularizedSource(t.diffW, wr, reg)
+                                : gradOmegaSource(t.diffW * ww, beta * om))
                         + crossDiffusionSource(2 * (1 - F1) * sw2 * kw / om, beta * om);
             }
         } else { // Wilcox 2006
@@ -360,15 +493,27 @@ public class IncompressibleNavierStokesKOmega implements Equation {
                     fBeta = (1 + 85 * chi) / (1 + 100 * chi);
                 }
                 double sd = kw > 0 ? wSd : 0;
-                t.srcK = t.nut * S2 - betaStar * om * kb;
+                t.srcK = (Double.isNaN(production) ? t.nut * S2 : production) - betaStar * om * kb;
                 // alpha omega/k P / omega = alpha S^2 / omT
                 t.srcW = wAlpha * S2 / omT
                         - wBeta0 * fBeta * om
-                        + gradOmegaSource(t.diffW * ww, wBeta0 * fBeta * om)
+                        + (regularized ? regularizedSource(t.diffW, wr, reg)
+                                : gradOmegaSource(t.diffW * ww, wBeta0 * fBeta * om))
                         + crossDiffusionSource(sd * kw / om, wBeta0 * fBeta * om);
             }
         }
         return t;
+    }
+
+    /**
+     * diffW |grad w~|^2 + nu lap g of the regularized form. The viscous part
+     * of the singular terms is evaluated analytically, the turbulent part
+     * sigma nu_t |grad g|^2 belongs to the flux sigma nu_t grad g.
+     *
+     * @param wr |grad w^|^2 + 2 grad w^ . grad g
+     */
+    protected double regularizedSource(double diffW, double wr, Regularisation reg) {
+        return diffW * wr + (diffW - 1 / Re) * reg.dg2 + reg.viscous;
     }
 
     /**
@@ -401,6 +546,17 @@ public class IncompressibleNavierStokesKOmega implements Equation {
             return softBound(gradTerm, gradOmegaLimit * destruction);
         }
         return gradTerm;
+    }
+
+    /**
+     * Factor of grad k of the limited k = max(k, 0): 0 for k <= 0, 1 for
+     * k >= gradKWidth kIn, smooth in between (a switch could make the Newton
+     * iterations cycle). An undershoot of k (DG) has a spurious gradient, the
+     * cross diffusion divides it by the small omega of the free stream.
+     */
+    protected double positiveKFactor(double k) {
+        double r = Math.min(Math.max(k / (gradKWidth * kIn), 0), 1);
+        return r * r * (3 - 2 * r);
     }
 
     /**
@@ -442,7 +598,9 @@ public class IncompressibleNavierStokesKOmega implements Equation {
         double[] J = velocityJacobian(dW);
         double[] kDer = gradient(dW, dim + 1);
         double[] omtDer = gradient(dW, dim + 2);
-        Turb t = closure(W[dim + 1], W[dim + 2], J, kDer, omtDer, elem.currentWallDistance, false);
+        Regularisation reg = new Regularisation(elem);
+        Turb t = closure(W[dim + 1], W[dim + 2] + reg.g, J, kDer, reg.total(omtDer), elem.currentWallDistance,
+                reg, false, Double.NaN);
         double nuEff = 1 / Re + t.nut;
 
         double[] flux = new double[nEqs];
@@ -451,7 +609,8 @@ public class IncompressibleNavierStokesKOmega implements Equation {
                 flux[f + 1] += nuEff * (J[dim * d + f] + J[dim * f + d]) * n[d];
             }
             flux[dim + 1] += t.diffK * kDer[d] * n[d];
-            flux[dim + 2] += t.diffW * omtDer[d] * n[d];
+            // regularized: the viscous part of the flux of g is in the source
+            flux[dim + 2] += (t.diffW * omtDer[d] + (t.diffW - 1 / Re) * reg.dg[d]) * n[d];
         }
         return flux;
     }
@@ -471,23 +630,49 @@ public class IncompressibleNavierStokesKOmega implements Equation {
     }
 
     @Override
+    public double faceProduction(double[] W, double[] dW, double[] jump, double[] n, ElementData elem) {
+        // the same closure as in diffusiveFlux
+        double[] J = velocityJacobian(dW);
+        Regularisation reg = new Regularisation(elem);
+        Turb t = closure(W[dim + 1], W[dim + 2] + reg.g, J, gradient(dW, dim + 1),
+                reg.total(gradient(dW, dim + 2)), elem.currentWallDistance, reg, false, Double.NaN);
+        double power = 0;
+        for (int d = 0; d < dim; d++) {
+            for (int f = 0; f < dim; f++) {
+                power += t.nut * (J[dim * d + f] + J[dim * f + d]) * n[d] * jump[f + 1];
+            }
+        }
+        return power;
+    }
+
+    @Override
     public double[] sourceTerm(double[] W, double[] dW, ElementData elem) {
+        return sourceTerm(W, dW, Double.NaN, elem);
+    }
+
+    @Override
+    public double[] sourceTerm(double[] W, double[] dW, double production, ElementData elem) {
         double[] J = velocityJacobian(dW);
         double[] kDer = gradient(dW, dim + 1);
         double[] omtDer = gradient(dW, dim + 2);
-        Turb t = closure(W[dim + 1], W[dim + 2], J, kDer, omtDer, elem.currentWallDistance, true);
+        Regularisation reg = new Regularisation(elem);
+        Turb t = closure(W[dim + 1], W[dim + 2] + reg.g, J, kDer, reg.total(omtDer), elem.currentWallDistance,
+                reg, true, production);
 
         double[] source = new double[nEqs];
         source[dim + 1] = t.srcK;
         source[dim + 2] = t.srcW;
+        // convection of g, the wall distance moves with the mesh
+        for (int d = 0; d < dim; d++) {
+            source[dim + 2] -= (W[d + 1] - elem.meshVelocity[d]) * reg.dg[d];
+        }
         return source;
     }
 
     /** wall value of omega, Menter: omWallFactor * 6 nu / (beta1 y1^2) */
     protected double wallOmega(ElementData elem) {
         double y1 = elem.elemWallDistance > D_MIN ? elem.elemWallDistance : 1e-6;
-        double beta = variant == SST ? beta1 : wBeta0;
-        return omWallFactor * 6 / (Re * beta * y1 * y1);
+        return omWallFactor * 6 / (Re * wallBeta() * y1 * y1);
     }
 
     @Override
@@ -502,7 +687,7 @@ public class IncompressibleNavierStokesKOmega implements Equation {
                     WR[d + 1] = u[d];
                 }
                 WR[dim + 1] = 0;
-                WR[dim + 2] = Math.log(wallOmega(elem));
+                WR[dim + 2] = regularized ? 0 : Math.log(wallOmega(elem));
                 break;
             }
             case (BoundaryType.INVISCID_WALL): {
@@ -522,7 +707,7 @@ public class IncompressibleNavierStokesKOmega implements Equation {
                     WR[d + 1] = VIn[d];
                 }
                 WR[dim + 1] = kIn;
-                WR[dim + 2] = Math.log(omIn);
+                WR[dim + 2] = Math.log(omIn) - new Regularisation(elem).g;
                 break;
 
             case (BoundaryType.OUTLET):
@@ -608,6 +793,20 @@ public class IncompressibleNavierStokesKOmega implements Equation {
     @Override
     public double[] getReferenceValues() {
         return new double[]{lRef, pRef, rho, velocityRef, tRef};
+    }
+
+    @Override
+    public double[] getResults(double[] W, double[] dW, double[] X, String name, ElementData elemData) {
+        if (regularized && (name.equals("omega") || name.equals("mut") || name.equals("turbulentviscosity"))) {
+            if (!(elemData.elemWallDistance > 0)) {
+                throw new UnsupportedOperationException("quantity \"" + name
+                        + "\" of omegaForm = regularized needs the wall distance (file wallDistance.txt)");
+            }
+            double omega = Math.exp(W[dim + 2] + new Regularisation(elemData).g);
+            return new double[]{name.equals("omega") ? velocityRef / lRef * omega
+                : Math.max(W[dim + 1], 0) / omega * Re};
+        }
+        return getResults(W, dW, X, name);
     }
 
     @Override
